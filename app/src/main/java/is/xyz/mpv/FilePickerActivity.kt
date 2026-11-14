@@ -3,6 +3,7 @@ package `is`.xyz.mpv
 import `is`.xyz.filepicker.AbstractFilePickerFragment
 import android.app.UiModeManager
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -122,7 +123,8 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
     private fun getFilterState(): Boolean {
         with (PreferenceManager.getDefaultSharedPreferences(this)) {
             // naming is a legacy leftover
-            return getBoolean("MainActivity_filter_state", false)
+            return !intent.getBooleanExtra("subtitle_picker", false) &&
+                getBoolean("MainActivity_filter_state", false)
         }
     }
 
@@ -135,6 +137,8 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
 
     private fun inflateOptionsMenu(menu: Menu) {
         menuInflater.inflate(R.menu.menu_filepicker, menu)
+        if (intent.getBooleanExtra("subtitle_picker", false))
+            menu.findItem(R.id.action_file_filter).isVisible = false
         // document picker does not have a concept of storages
         if (fragment == null)
             menu.findItem(R.id.action_external_storage).isVisible = false
@@ -218,8 +222,7 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
         Log.v(TAG, "FilePickerActivity: showing file picker")
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this)
 
-        if (getFilterState())
-            fragment!!.filterPredicate = MEDIA_FILE_FILTER
+        fragment!!.filterPredicate = if (getFilterState()) MEDIA_FILE_FILTER else null
 
         var defaultPathStr = intent.getStringExtra("default_path")
         if (defaultPathStr.isNullOrEmpty()) {
@@ -262,7 +265,8 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
         // to make it usable on Android TV.
         var openMenu = false
         if (ev.action == KeyEvent.ACTION_DOWN && ev.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            val recycler: RecyclerView = findViewById(android.R.id.list)
+            val recycler = findViewById<RecyclerView>(android.R.id.list)
+                ?: return super.dispatchKeyEvent(ev)
             val holder = try {
                 window.currentFocus?.let { recycler.getChildViewHolder(it) }
             } catch (e: IllegalArgumentException) {
@@ -297,14 +301,23 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
             }
         }
 
-        if (getFilterState())
-            fragment2!!.filterPredicate = MEDIA_DOC_FILTER
+        fragment2!!.filterPredicate = if (getFilterState()) MEDIA_DOC_FILTER else null
 
         with (supportFragmentManager.beginTransaction()) {
             setReorderingAllowed(true)
             add(R.id.fragment_container_view, fragment2!!, null)
             runOnCommit { doUiTweaks() }
             commit()
+        }
+    }
+
+    private fun openDocument() {
+        try {
+            documentOpener.launch(arrayOf("*/*"))
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "No system document picker is installed", e)
+            Toast.makeText(this, R.string.document_picker_unavailable, Toast.LENGTH_LONG).show()
+            finishWithResult(RESULT_CANCELED)
         }
     }
 
@@ -413,7 +426,7 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
                 (activity as FilePickerActivity).showUrlDialog()
             }
             binding.docBtn.setOnClickListener {
-                (activity as FilePickerActivity).documentOpener.launch(arrayOf("*/*"))
+                (activity as FilePickerActivity).openDocument()
             }
             if (!requireArguments().getBoolean("allow_document", false))
                 binding.docBtn.visibility = View.GONE

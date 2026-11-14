@@ -17,10 +17,10 @@ import java.io.IOException
 internal class MediaDirectory(private val context: Context) {
     data class Location(val path: String? = null, val tree: Uri? = null, val document: Uri? = null,
                         val initialDocument: Uri? = null) {
-        fun configurePicker(intent: Intent, directFiles: Boolean = true) {
+        fun configurePicker(intent: Intent) {
             initialDocument?.let { intent.putExtra("initial_document_uri", it.toString()) }
             if (path != null) {
-                if (directFiles) intent.putExtra("skip", FilePickerActivity.FILE_PICKER)
+                intent.putExtra("skip", FilePickerActivity.FILE_PICKER)
                 intent.putExtra("default_path", path)
             } else if (tree != null && document != null) {
                 intent.putExtra("skip", FilePickerActivity.DOC_PICKER)
@@ -79,6 +79,11 @@ internal class MediaDirectory(private val context: Context) {
         val children = parent.listFiles() ?: throw IOException("Cannot list $parent")
         val files = children.filter { it.isFile && isVideo(it.name, "") }
             .map { it.name to it.absolutePath }
+        return Listing(fileLocation(parent), PlaybackRules.sortedVideos(files), file.path)
+    }
+
+    fun fileLocation(directory: File): Location {
+        val parent = directory.canonicalFile
         var initial: Uri? = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val volume = Utils.getStorageVolumes(context).filter { parent.startsWith(it.path) }
@@ -91,8 +96,7 @@ internal class MediaDirectory(private val context: Context) {
                     "$root:$relative")
             }
         }
-        return Listing(Location(path = parent.path, initialDocument = initial),
-            PlaybackRules.sortedVideos(files), file.path)
+        return Location(path = parent.path, initialDocument = initial)
     }
 
     private fun documentParent(uri: Uri): Location? {

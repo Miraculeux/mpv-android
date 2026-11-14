@@ -4,7 +4,7 @@ Release Process
 1. Edit build.gradle, increase versionCode, set versionName to `YYYY-MM-DD-release`, commit
 2. Clone this commit to a clean working folder
 3. Go through buildscripts setup steps
-4. Build libmpv for all architectures
+4. Build libmpv for 32-bit ARM (`armv7l`), the Sony X90J application ABI
 5. Build app via `./buildall.sh --clean -n`
 
    Make sure to set `ANDROID_SIGNING_KEY=... ANDROID_SIGNING_ALIAS=mpv-android-release` before.

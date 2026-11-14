@@ -47,6 +47,9 @@
     <!-- Less simple strings -->
     <string name="title_speed_dialog">Playback speed</string>
     <string name="error_no_file">No file given, exiting</string>
+    <string name="external_track_missing">The file picker did not return a file. Please select it again.</string>
+    <string name="document_picker_unavailable">No system file picker is installed. Grant access to the video folder using a document provider.</string>
+    <string name="all_files_settings_unavailable">Enable all-files access for mpv under TV Settings / Apps / Special app access, then try again.</string>
     <string name="resume_unavailable">The last video is no longer accessible. Open it again to grant access.</string>
     <string name="temporary_access">This provider granted temporary access only. You may need to select the file again after restarting.</string>
     <string name="directory_unavailable">The video folder is unavailable. Use the file picker to grant folder access.</string>

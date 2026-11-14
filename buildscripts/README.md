@@ -28,15 +28,8 @@ A matching NDK version (inside the SDK) will be picked up automatically or downl
 Run `buildall.sh` with `--clean` to clean the build directories before building.
 For a guaranteed clean build also run `rm -rf prefix` beforehand.
 
-By default this will build only for 32-bit ARM (`armv7l`).
-You probably want to build for AArch64 too, and perhaps Intel x86.
-
-To do this run one (or more) of these commands **before** ./buildall.sh:
-```sh
-./buildall.sh --arch arm64 mpv
-./buildall.sh --arch x86 mpv
-./buildall.sh --arch x86_64 mpv
-```
+This Sony X90J build requires only 32-bit ARM (`armv7l`). Gradle and the JNI build
+package only `armeabi-v7a`, even if libraries for other architectures are present.
 
 # Developing
 
@@ -56,13 +49,11 @@ If you've made changes to a single component (e.g. ffmpeg or mpv) and want a new
 # optional: add --clean to build from a clean state
 ```
 
-Note that you might need to rebuild for other architectures (`--arch`) too depending on your device.
-
 Afterwards, build mpv-android and install the apk:
 
 ```sh
 ./buildall.sh -n
-adb install -r ../app/build/outputs/apk/default/debug/app-default-universal-debug.apk
+adb install -r ../app/build/outputs/apk/default/debug/app-default-debug.apk
 ```
 
 ## Using Android Studio

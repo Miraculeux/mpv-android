@@ -8,12 +8,10 @@ package is.xyz.filepicker;
 
 import is.xyz.mpv.R;
 
-import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
+import android.content.ActivityNotFoundException;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.os.FileObserver;
 import android.provider.Settings;
@@ -21,9 +19,7 @@ import android.util.Log;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
 import androidx.loader.content.AsyncTaskLoader;
-import androidx.core.content.ContextCompat;
 import androidx.loader.content.Loader;
 
 import java.io.File;
@@ -39,14 +35,6 @@ import java.util.List;
 public class FilePickerFragment extends AbstractFilePickerFragment<File> {
 
     protected static final int PERMISSIONS_REQUEST_ID = 1001;
-    protected static final String PERMISSION_PRE33 = Manifest.permission.WRITE_EXTERNAL_STORAGE;
-    @RequiresApi(33)
-    protected static final String[] PERMISSIONS_POST33 = {
-            Manifest.permission.READ_MEDIA_AUDIO,
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VIDEO,
-    };
-    protected static boolean USE_ALL_FILE_ACCESS = false;
     protected boolean showHiddenItems = false;
     protected FileFilter filterPredicate = null;
     private File mRequestedPath = null;
@@ -93,25 +81,10 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
     }
 
     /**
-     * @return true if app has been granted permission to write to the SD-card.
+     * @return true if all-files access has been granted.
      */
     public static boolean hasPermission(@NonNull Context context, @NonNull File path) {
-        if (USE_ALL_FILE_ACCESS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager();
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // user can choose to grant at least one
-            for (String permission : PERMISSIONS_POST33) {
-                if (PackageManager.PERMISSION_GRANTED ==
-                        ContextCompat.checkSelfPermission(context, permission)) {
-                    return true;
-                }
-            }
-            return false;
-        } else {
-            return PackageManager.PERMISSION_GRANTED ==
-                    ContextCompat.checkSelfPermission(context, PERMISSION_PRE33);
-        }
+        return Environment.isExternalStorageManager();
     }
 
     @Override
@@ -120,66 +93,35 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
     }
 
     /**
-     * Request permission to write to the SD-card.
+     * Request all-files access through the system settings.
      */
     @Override
     protected void handlePermission(@NonNull File path) {
         mRequestedPath = path;
-        if (USE_ALL_FILE_ACCESS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:" + requireContext().getPackageName()));
+        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:" + requireContext().getPackageName()));
+        try {
             startActivityForResult(intent, PERMISSIONS_REQUEST_ID);
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestPermissions(PERMISSIONS_POST33, PERMISSIONS_REQUEST_ID);
-        } else {
-            requestPermissions(new String[]{PERMISSION_PRE33}, PERMISSIONS_REQUEST_ID);
-        }
-    }
-
-    @Override
-    @RequiresApi(30)
-    public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        if (requestCode == PERMISSIONS_REQUEST_ID) {
-            String[] perms = { "" }; // dummy
-            int[] results = { PackageManager.PERMISSION_DENIED };
-            if (Environment.isExternalStorageManager())
-                results[0] = PackageManager.PERMISSION_GRANTED;
-            onRequestPermissionsResult(PERMISSIONS_REQUEST_ID, perms, results);
-        }
-    }
-
-    /**
-     * This the method that gets notified when permission is granted/denied. By default,
-     * a granted request will result in a refresh of the list.
-     *
-     * @param requestCode  the code you requested
-     * @param permissions  array of permissions you requested. empty if process was cancelled.
-     * @param grantResults results for requests. empty if process was cancelled.
-     */
-    @Override
-    public void onRequestPermissionsResult(int requestCode,
-                                           @NonNull String[] permissions,
-                                           @NonNull int[] grantResults) {
-        if (requestCode != PERMISSIONS_REQUEST_ID)
-            return;
-        // If arrays are empty, then process was cancelled
-        if (permissions.length == 0) {
-            // Treat this as a cancel press
-            if (mListener != null)
-                mListener.onCancelled();
-            return;
-        }
-        boolean ok = false;
-        for (int r : grantResults) {
-            if (PackageManager.PERMISSION_GRANTED == r) {
-                ok = true;
-                break;
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "Per-app all-files access settings unavailable", e);
+            try {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                        PERMISSIONS_REQUEST_ID);
+            } catch (ActivityNotFoundException fallbackError) {
+                Log.e(TAG, "All-files access settings unavailable", fallbackError);
+                Toast.makeText(requireContext(), R.string.all_files_settings_unavailable,
+                        Toast.LENGTH_LONG).show();
+                if (mListener != null)
+                    mListener.onCancelled();
             }
         }
-        if (ok) {
-            // Do refresh
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        if (requestCode != PERMISSIONS_REQUEST_ID)
+            return;
+        if (Environment.isExternalStorageManager()) {
             if (mRequestedPath != null)
                 refresh(mRequestedPath);
             if (mListener != null)

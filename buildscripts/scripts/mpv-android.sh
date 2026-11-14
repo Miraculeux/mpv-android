@@ -25,17 +25,13 @@ nativeprefix () {
 }
 
 prefix32=$(nativeprefix "armv7l")
-prefix64=$(nativeprefix "arm64")
-prefix_x64=$(nativeprefix "x86_64")
-prefix_x86=$(nativeprefix "x86")
-
-if [[ -z "$prefix32" && -z "$prefix64" && -z "$prefix_x64" && -z "$prefix_x86" ]]; then
-	echo >&2 "Error: no mpv library detected."
+if [[ -z "$prefix32" ]]; then
+	echo >&2 "Error: ARM32 mpv library required for Sony X90J."
 	exit 1
 fi
 
 ### Native parts
-PREFIX32="$prefix32" PREFIX64="$prefix64" PREFIX_X64="$prefix_x64" PREFIX_X86="$prefix_x86" \
+PREFIX32="$prefix32" \
 ndk-build -C app/src/main -j$cores
 
 ### Java parts
@@ -63,9 +59,9 @@ if [ -n "$ANDROID_SIGNING_KEY" ]; then
 	apksigner=${ANDROID_HOME}/build-tools/${v_sdk_build_tools}/apksigner
 	for v in default; do
 		pushd $v
-		# sign only the universal debug APK
+		# sign the ARM32 debug APK
 		"$apksigner" sign --ks "${ANDROID_SIGNING_KEY}" \
-			--in debug/app-$v-universal-debug.apk --out debug/app-$v-universal-debug-signed.apk
+			--in debug/app-$v-debug.apk --out debug/app-$v-debug-signed.apk
 		# but all of the release APKs
 		for apk in release/*-unsigned.apk; do
 			"$apksigner" sign --ks "${ANDROID_SIGNING_KEY}" \

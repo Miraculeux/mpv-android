@@ -101,7 +101,7 @@
                     android:layout_gravity="center_vertical"
                     android:layout_weight="100"
                     android:minHeight="48dp"
-                    android:nextFocusUp="@id/topMenuBtn"
+                    android:nextFocusUp="@id/playbackSeekbar"
                     android:nextFocusDown="@id/playBtn"
                     android:contentDescription="@string/tv_seek"
                     android:progressBackgroundTint="@color/tint_seekbar_bg" />
@@ -143,6 +143,25 @@
                     android:layout_height="wrap_content"
                     app:srcCompat="@drawable/ic_subtitles_black_24dp"
                     app:tint="@color/tint_normal" />
+
+                <ImageButton
+                    android:id="@+id/openSubsBtn"
+                    style="@style/TvControlButton"
+                    android:contentDescription="@string/open_external_sub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:srcCompat="@drawable/ic_subtitle_file_24dp"
+                    app:tint="@color/tint_normal" />
+
+                <ImageButton
+                    android:id="@+id/subDelayBtn"
+                    style="@style/TvControlButton"
+                    android:contentDescription="@string/sub_delay"
+                    android:enabled="false"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:srcCompat="@drawable/ic_subtitle_delay_24dp"
+                    app:tint="@color/tint_disabled" />
 
                 <ImageButton
                     android:id="@+id/prevBtn"
@@ -225,30 +244,6 @@
             android:textStyle="bold"
             android:visibility="gone"
             tools:text="[gesture]" />
-
-        <LinearLayout
-            android:id="@+id/top_controls"
-            style="?buttonBarStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentTop="true"
-            android:layout_alignParentEnd="true"
-            android:layout_marginTop="24dp"
-            android:layout_marginEnd="32dp"
-            android:background="#bf000000"
-            android:orientation="horizontal">
-
-            <ImageButton
-                android:id="@+id/topMenuBtn"
-                style="@style/TvControlButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:nextFocusDown="@id/playbackSeekbar"
-                android:contentDescription="@string/tv_menu"
-                app:srcCompat="@drawable/ic_settings_black_24dp"
-                app:tint="@color/tint_normal" />
-
-        </LinearLayout>
 
     </RelativeLayout>
 

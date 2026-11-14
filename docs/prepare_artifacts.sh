@@ -15,7 +15,7 @@ pushd "$top"/app/build/outputs/apk
 for apk in allstorage/*/*-universal*.apk; do
 	copy_apk "$apk" github
 done
-for apk in default/{release/*.apk,debug/*-universal*.apk}; do
+for apk in default/{release/*.apk,debug/*.apk}; do
 	copy_apk "$apk" github
 done
 popd

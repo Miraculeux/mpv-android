@@ -22,12 +22,9 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.content.ContextCompat
 import android.view.*
 import android.view.ViewGroup.MarginLayoutParams
-import android.widget.Button
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.addCallback
-import androidx.annotation.IdRes
-import androidx.annotation.LayoutRes
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
@@ -36,11 +33,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.doOnLayout
 import androidx.core.view.updateLayoutParams
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
 import java.io.File
+import java.io.IOException
 import java.lang.IllegalArgumentException
 import kotlin.math.roundToInt
 
@@ -120,7 +119,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         override fun run() {
             if (controlsShouldBeVisible())
                 return
-            binding.topControls.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION)
             binding.controls.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION).setListener(listener)
         }
     }
@@ -162,11 +160,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             prevBtn.setOnClickListener { playlistPrev() }
             nextBtn.setOnClickListener { playlistNext() }
             cycleAudioBtn.setOnClickListener { cycleAudio() }
-            cycleSubsBtn.setOnClickListener { cycleSub() }
+            cycleSubsBtn.setOnClickListener { pickSub() }
+            openSubsBtn.setOnClickListener {
+                openExternalSubtitles()
+            }
+            subDelayBtn.setOnClickListener { openSubtitleDelay() }
             playBtn.setOnClickListener { player.cyclePause() }
             cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
-            topMenuBtn.setOnClickListener { openTopMenu() }
             playbackDurationTxt.setOnClickListener {
                 useTimeRemaining = !useTimeRemaining
                 updatePlaybackPos(psc.positionSec)
@@ -635,8 +636,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     private fun controlsShouldBeVisible(): Boolean {
-        return useAudioUI || binding.controls.hasFocus() ||
-            binding.topControls.hasFocus() || userIsOperatingSeekbar
+        return useAudioUI || binding.controls.hasFocus() || userIsOperatingSeekbar
     }
 
     /** Make controls visible, also controls the timeout until they fade. */
@@ -644,15 +644,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         // remove all callbacks that were to be run for fading
         fadeHandler.removeCallbacks(fadeRunnable)
         binding.controls.animate().cancel()
-        binding.topControls.animate().cancel()
 
         // reset controls alpha to be visible
         binding.controls.alpha = 1f
-        binding.topControls.alpha = 1f
 
         if (binding.controls.visibility != View.VISIBLE) {
             binding.controls.visibility = View.VISIBLE
-            binding.topControls.visibility = View.VISIBLE
 
             if (this.statsFPS) {
                 updateStats()
@@ -673,7 +670,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         // use GONE here instead of INVISIBLE (which makes more sense) because of Android bug with surface views
         // see http://stackoverflow.com/a/12655713/2606891
         binding.controls.visibility = View.GONE
-        binding.topControls.visibility = View.GONE
         binding.statsTextView.visibility = View.GONE
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
@@ -737,7 +733,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         if (!directional && !confirm)
             return false
 
-        if (binding.controls.hasFocus() || binding.topControls.hasFocus()) {
+        if (binding.controls.hasFocus()) {
             showControls()
             if (confirm) {
                 val focused = currentFocus
@@ -771,7 +767,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (ev.action == KeyEvent.ACTION_DOWN) {
                     showControls()
-                    binding.playBtn.requestFocus()
+                    if (!binding.playBtn.requestFocus()) {
+                        binding.controls.doOnLayout {
+                            if (it.isShown && !binding.controls.hasFocus())
+                                binding.playBtn.requestFocus()
+                        }
+                    }
                 }
                 return true
             }
@@ -808,8 +809,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             KeyEvent.KEYCODE_CAPTIONS -> cycleSub()
             KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> cycleAudio()
             KeyEvent.KEYCODE_INFO -> toggleControls()
-            KeyEvent.KEYCODE_MENU -> openTopMenu()
-            KeyEvent.KEYCODE_GUIDE -> openTopMenu()
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE -> toggleControls()
             KeyEvent.KEYCODE_MEDIA_NEXT -> playlistNext()
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> playlistPrev()
             KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> player.cyclePause()
@@ -824,7 +824,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     private fun onBackPressedImpl() {
-        if (binding.controls.hasFocus() || binding.topControls.hasFocus() ||
+        if (binding.controls.hasFocus() ||
             (!useAudioUI && binding.controls.isVisible)) {
             dismissControls()
             return
@@ -1037,7 +1037,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     private fun cycleSub() = trackSwitchNotification {
         player.cycleSub(); TrackData(player.sid, "sub")
     }
-
     private fun selectTrack(type: String, get: () -> Int, set: (Int) -> Unit) {
         val tracks = player.tracks.getValue(type)
         val selectedMpvId = get()
@@ -1061,6 +1060,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     private fun pickSub() {
         val restore = pauseForDialog()
+        player.loadTracks()
         val impl = SubTrackDialog(player)
         lateinit var dialog: AlertDialog
         impl.listener = { it, secondary ->
@@ -1159,121 +1159,22 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
     }
 
-    data class MenuItem(@IdRes val idRes: Int, val handler: () -> Boolean)
-    private fun genericMenu(
-            @LayoutRes layoutRes: Int, buttons: List<MenuItem>, hiddenButtons: Set<Int>,
-            restoreState: StateRestoreCallback) {
-        lateinit var dialog: AlertDialog
-
-        val builder = AlertDialog.Builder(this)
-        val dialogView = LayoutInflater.from(builder.context).inflate(layoutRes, null)
-
-        for (button in buttons) {
-            val buttonView = dialogView.findViewById<Button>(button.idRes)
-            buttonView.setOnClickListener {
-                val ret = button.handler()
-                if (ret) // restore state immediately
-                    restoreState()
-                dialog.dismiss()
+    private fun openExternalSubtitles() {
+        val restore = pauseForDialog()
+        openFilePickerFor(RCODE_EXTERNAL_SUB, R.string.open_external_sub) { result, data ->
+            if (result == RESULT_OK) {
+                val path = data?.getStringExtra("path")
+                if (path.isNullOrBlank()) {
+                    Log.e(TAG, "External track picker returned no file")
+                    showToast(getString(R.string.external_track_missing))
+                } else {
+                    val resolved = if (path.startsWith("content://"))
+                        translateContentUri(Uri.parse(path)) else path
+                    MPVLib.command(arrayOf("sub-add", resolved, "cached"))
+                }
             }
+            restore()
         }
-
-        hiddenButtons.forEach { dialogView.findViewById<View>(it).isVisible = false }
-
-        if (Utils.visibleChildren(dialogView) == 0) {
-            Log.w(TAG, "Not showing menu because it would be empty")
-            restoreState()
-            return
-        }
-
-        Utils.handleInsetsAsPadding(dialogView)
-
-        with (builder) {
-            setView(dialogView)
-            setOnCancelListener { restoreState() }
-            dialog = create()
-        }
-        dialog.show()
-    }
-
-    private fun openTopMenu() {
-        val restoreState = pauseForDialog()
-
-        fun addExternalThing(cmd: String, result: Int, data: Intent?) {
-            if (result != RESULT_OK)
-                return
-            // file picker may return a content URI or a bare file path
-            val path = data!!.getStringExtra("path")!!
-            val path2 = if (path.startsWith("content://"))
-                translateContentUri(Uri.parse(path))
-            else
-                path
-            MPVLib.command(arrayOf(cmd, path2, "cached"))
-        }
-
-        /******/
-        val hiddenButtons = mutableSetOf<Int>()
-        val buttons: MutableList<MenuItem> = mutableListOf(
-                MenuItem(R.id.audioBtn) {
-                    openFilePickerFor(RCODE_EXTERNAL_AUDIO, R.string.open_external_audio) { result, data ->
-                        addExternalThing("audio-add", result, data)
-                        restoreState()
-                    }; false
-                },
-                MenuItem(R.id.subBtn) {
-                    openFilePickerFor(RCODE_EXTERNAL_SUB, R.string.open_external_sub) { result, data ->
-                        addExternalThing("sub-add", result, data)
-                        restoreState()
-                    }; false
-                },
-                MenuItem(R.id.playlistBtn) {
-                    openPlaylistMenu(restoreState); false
-                },
-                MenuItem(R.id.backgroundBtn) {
-                    // restoring state may (un)pause so do that first
-                    restoreState()
-                    backgroundPlayMode = "always"
-                    player.paused = false
-                    moveTaskToBack(true)
-                    false
-                },
-                MenuItem(R.id.chapterBtn) {
-                    val chapters = player.loadChapters()
-                    if (chapters.isEmpty())
-                        return@MenuItem true
-                    val chapterArray = chapters.map {
-                        val timecode = Utils.prettyTime(it.time.roundToInt())
-                        if (!it.title.isNullOrEmpty())
-                            getString(R.string.ui_chapter, it.title, timecode)
-                        else
-                            getString(R.string.ui_chapter_fallback, it.index+1, timecode)
-                    }.toTypedArray()
-                    val selectedIndex = MPVLib.getPropertyInt("chapter") ?: 0
-                    with (AlertDialog.Builder(this)) {
-                        setSingleChoiceItems(chapterArray, selectedIndex) { dialog, item ->
-                            MPVLib.setPropertyInt("chapter", chapters[item].index)
-                            dialog.dismiss()
-                        }
-                        setOnDismissListener { restoreState() }
-                        create().show()
-                    }; false
-                },
-                MenuItem(R.id.chapterPrev) {
-                    MPVLib.command(arrayOf("add", "chapter", "-1")); true
-                },
-                MenuItem(R.id.chapterNext) {
-                    MPVLib.command(arrayOf("add", "chapter", "1")); true
-                },
-                MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false }
-        )
-
-        if (!isPlayingAudio)
-            hiddenButtons.add(R.id.backgroundBtn)
-        if ((MPVLib.getPropertyInt("chapter-list/count") ?: 0) == 0)
-            hiddenButtons.add(R.id.rowChapter)
-        /******/
-
-        genericMenu(R.layout.dialog_top_menu, buttons, hiddenButtons, restoreState)
     }
 
     private fun genericPickerDialog(
@@ -1301,93 +1202,34 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         dialog.show()
     }
 
-    private fun openAdvancedMenu(restoreState: StateRestoreCallback) {
-        /******/
-        val hiddenButtons = mutableSetOf<Int>()
-        val buttons: MutableList<MenuItem> = mutableListOf(
-                MenuItem(R.id.subSeekPrev) {
-                    MPVLib.command(arrayOf("sub-seek", "-1")); true
-                },
-                MenuItem(R.id.subSeekNext) {
-                    MPVLib.command(arrayOf("sub-seek", "1")); true
-                },
-                MenuItem(R.id.statsBtn) {
-                    MPVLib.command(arrayOf("script-binding", "stats/display-stats-toggle")); true
-                },
-                MenuItem(R.id.aspectBtn) {
-                    val ratios = resources.getStringArray(R.array.aspect_ratios)
-                    with (AlertDialog.Builder(this)) {
-                        setItems(R.array.aspect_ratio_names) { dialog, item ->
-                            if (ratios[item] == "panscan") {
-                                MPVLib.setPropertyString("video-aspect-override", "-1")
-                                MPVLib.setPropertyDouble("panscan", 1.0)
-                            } else {
-                                MPVLib.setPropertyString("video-aspect-override", ratios[item])
-                                MPVLib.setPropertyDouble("panscan", 0.0)
-                            }
-                            dialog.dismiss()
-                        }
-                        setOnDismissListener { restoreState() }
-                        create().show()
-                    }; false
-                },
-        )
-
-        val statsButtons = arrayOf(R.id.statsBtn1, R.id.statsBtn2, R.id.statsBtn3)
-        for (i in 1..3) {
-            buttons.add(MenuItem(statsButtons[i-1]) {
-                MPVLib.command(arrayOf("script-binding", "stats/display-page-$i")); true
-            })
+    private fun openSubtitleDelay() {
+        if (player.sid == -1 && player.secondarySid == -1) {
+            showToast("${getString(R.string.track_subs)} ${getString(R.string.track_off)}")
+            return
         }
-
-        // contrast, brightness and others get a -100 to 100 slider
-        val basicIds = arrayOf(R.id.contrastBtn, R.id.brightnessBtn, R.id.gammaBtn, R.id.saturationBtn)
-        val basicProps = arrayOf("contrast", "brightness", "gamma", "saturation")
-        val basicTitles = arrayOf(R.string.contrast, R.string.video_brightness, R.string.gamma, R.string.saturation)
-        basicIds.forEachIndexed { index, id ->
-            buttons.add(MenuItem(id) {
-                val slider = SliderPickerDialog(-100.0, 100.0, 1, R.string.format_fixed_number)
-                genericPickerDialog(slider, basicTitles[index], basicProps[index], restoreState)
-                false
-            })
-        }
-
-        // audio / sub delay get a decimal picker
-        buttons.add(MenuItem(R.id.audioDelayBtn) {
-            val picker = DecimalPickerDialog(-600.0, 600.0)
-            genericPickerDialog(picker, R.string.audio_delay, "audio-delay", restoreState)
-            false
-        })
-        buttons.add(MenuItem(R.id.subDelayBtn) {
-            val picker = SubDelayDialog(-600.0, 600.0)
-            val dialog = with(AlertDialog.Builder(this)) {
-                setTitle(R.string.sub_delay)
-                val inflater = LayoutInflater.from(context)
-                setView(picker.buildView(inflater))
-                setPositiveButton(R.string.dialog_ok) { _, _ ->
-                    picker.delay1?.let { player.subDelay = it }
-                    picker.delay2?.let { player.secondarySubDelay = it }
-                }
-                setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
-                setOnDismissListener { restoreState() }
-                create()
+        val restore = pauseForDialog()
+        val picker = SubDelayDialog(-600.0, 600.0)
+        val dialog = with(AlertDialog.Builder(this)) {
+            setTitle(R.string.sub_delay)
+            setView(picker.buildView(LayoutInflater.from(context)))
+            setPositiveButton(R.string.dialog_ok) { _, _ ->
+                picker.delay1?.let { player.subDelay = it }
+                picker.delay2?.let { player.secondarySubDelay = it }
             }
+            setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
+            setOnDismissListener { restore() }
+            create()
+        }
+        picker.delay1 = player.subDelay ?: 0.0
+        picker.delay2 = if (player.secondarySid != -1) player.secondarySubDelay else null
+        dialog.show()
+    }
 
-            picker.delay1 = player.subDelay ?: 0.0
-            picker.delay2 = if (player.secondarySid != -1) player.secondarySubDelay else null
-            dialog.show()
-            false
-        })
-
-        if (player.vid == -1)
-            hiddenButtons.addAll(arrayOf(R.id.rowVideo1, R.id.rowVideo2, R.id.aspectBtn))
-        if (player.aid == -1 || player.vid == -1)
-            hiddenButtons.add(R.id.audioDelayBtn)
-        if (player.sid == -1 && player.secondarySid == -1)
-            hiddenButtons.addAll(arrayOf(R.id.subDelayBtn, R.id.rowSubSeek))
-        /******/
-
-        genericMenu(R.layout.dialog_advanced_menu, buttons, hiddenButtons, restoreState)
+    private fun updateSubtitleDelayButton() {
+        val enabled = player.sid != -1 || player.secondarySid != -1
+        binding.subDelayBtn.isEnabled = enabled
+        binding.subDelayBtn.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, if (enabled) R.color.tint_normal else R.color.tint_disabled))
     }
 
     private var activityResultCallbacks: MutableMap<Int, ActivityResultCallback> = mutableMapOf()
@@ -1395,19 +1237,30 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         val intent = Intent(this, FilePickerActivity::class.java)
         intent.putExtra("title", title)
         intent.putExtra("allow_document", true)
+        if (requestCode == RCODE_EXTERNAL_SUB)
+            intent.putExtra("subtitle_picker", true)
         skip?.let { intent.putExtra("skip", it) }
         // start file picker at directory of current file
         val path = MPVLib.getPropertyString("path") ?: ""
-        val directory = playbackSession.listing?.location
-        if (directory != null) {
-            val restrictedSubtitles = requestCode == RCODE_EXTERNAL_SUB &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()
-            directory.configurePicker(intent, directFiles = !restrictedSubtitles)
+        val directory = playbackSession.listing?.location ?: try {
+            val file = when {
+                path.startsWith('/') -> File(path)
+                path.startsWith("file://") -> Uri.parse(path).path?.let(::File)
+                else -> null
+            }
+            file?.parentFile?.let { playbackSession.directories.fileLocation(it) }
+        } catch (e: IOException) {
+            Log.w(TAG, "Cannot resolve video directory for subtitle browsing", e)
+            null
         }
-        else if (path.startsWith('/'))
-            intent.putExtra("default_path", File(path).parent)
+        if (directory != null) {
+            directory.configurePicker(intent)
+        }
         else if (requestCode == RCODE_EXTERNAL_SUB)
             showToast(getString(R.string.directory_unavailable))
+
+        if (requestCode == RCODE_EXTERNAL_SUB && !intent.hasExtra("skip"))
+            intent.putExtra("skip", FilePickerActivity.FILE_PICKER)
 
         activityResultCallbacks[requestCode] = callback
         startActivityForResult(intent, requestCode)
@@ -1432,12 +1285,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         updateSpeedButton()
         updatePlaylistButtons()
         player.loadTracks()
+        updateSubtitleDelayButton()
     }
 
     private fun updateAudioUI() {
         val audioButtons = arrayOf(R.id.prevBtn, R.id.cycleAudioBtn, R.id.playBtn,
                 R.id.cycleSpeedBtn, R.id.nextBtn)
-        val videoButtons = arrayOf(R.id.cycleAudioBtn, R.id.cycleSubsBtn, R.id.prevBtn,
+        val videoButtons = arrayOf(R.id.cycleAudioBtn, R.id.cycleSubsBtn, R.id.openSubsBtn, R.id.subDelayBtn, R.id.prevBtn,
                 R.id.playBtn, R.id.nextBtn, R.id.cycleDecoderBtn, R.id.cycleSpeedBtn)
 
         val shouldUseAudioUI = isPlayingAudioOnly()
@@ -1607,7 +1461,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     private fun eventPropertyUi(property: String, dummy: Any?, metaUpdated: Boolean) {
         if (!activityIsForeground) return
         when (property) {
-            "track-list" -> player.loadTracks()
+            "track-list" -> {
+                player.loadTracks()
+                updateSubtitleDelayButton()
+            }
+            "sid", "secondary-sid" -> updateSubtitleDelayButton()
             "current-tracks/audio/selected", "current-tracks/video/image" -> updateAudioUI()
             "hwdec-current" -> updateDecoderButton()
         }
@@ -1783,7 +1641,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         // fraction to which audio volume is ducked on loss of audio focus
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         // request codes for invoking other activities
-        private const val RCODE_EXTERNAL_AUDIO = 1000
         private const val RCODE_EXTERNAL_SUB = 1001
         private const val RCODE_LOAD_FILE = 1002
         // action of result intent

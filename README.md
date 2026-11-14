@@ -1,9 +1,10 @@
-# mpv for Android TV
+# mpv for Sony X90J
 
 [![Build Status](https://github.com/mpv-android/mpv-android/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/mpv-android/mpv-android/actions/workflows/build.yml)
 
-This local mpv-android fork targets Android TV 9 (API 28) and newer, based on
-[libmpv](https://github.com/mpv-player/mpv). Phones and Android versions older than 9 are not supported.
+This local mpv-android fork targets Sony X90J with a 32-bit ARM Android TV system,
+running Android TV 12 (API 31) or newer, based on [libmpv](https://github.com/mpv-player/mpv).
+Phones, other application architectures and Android versions older than 12 are not supported.
 
 ## Source tracking
 
@@ -25,21 +26,39 @@ and must not be committed.
 
 ## TV controls and builds
 
-* Up/Down opens controls with Play focused. Direction keys move between buttons, the seek bar
-  and the top-right menu. Down from the button row or Back hides controls; Back again exits.
+* Up/Down opens controls with Play focused. Direction keys move between buttons and the seek bar;
+  Up at the seek bar stays there. Down from the button row or Back hides controls; Back again exits.
+  Menu/Guide toggles the bottom toolbar instead of opening a menu.
 * With controls hidden, Left/Right seeks 10 seconds and OK toggles playback. Focused seek-bar
-  arrows also seek 10 seconds. Hold OK on audio, subtitles, speed or decoder for their pickers.
+  arrows also seek 10 seconds. Click the subtitle selector to list every subtitle track, including
+  Off, and select one directly; primary/secondary subtitle selection remains available.
+  Hold OK on audio, speed or decoder for their pickers.
 * Controls remain visible while focused; unfocused overlays fade after five seconds.
-* The home screen initially focuses local files. The top-right playback menu opens external
-  subtitles and the remaining playback options.
+* The home screen initially focuses local files. A separate subtitle-file button beside the
+  subtitle selector opens external subtitles directly in the video's accessible folder.
+  The top-right tools button and its playback/advanced menus have been removed. Their subtitle-delay
+  function is now a clock button beside external subtitles, directly in the bottom toolbar.
+  It adjusts primary and secondary subtitle timing and is disabled when both subtitles are Off.
+  Subtitle browsing ignores the video-only file filter without changing its saved preference.
+  It skips the file/URL choice screen and uses the built-in browser, not a system document picker.
+  Grant all-files access once so the browser can read subtitle files as well as videos.
+  If per-app permission settings are missing, it tries the general all-files settings screen;
+  if both are unavailable, it explains how to grant access manually and returns to playback.
+  Storage aliases such as `/sdcard` are resolved before selecting the directory.
 * Gesture handling, touch lock, screen rotation, display-brightness memory and PiP have been
   removed from the TV UI. Media titles are shown by default; existing saved choices are respected.
-* Leanback is required. The minimum SDK is 28; the target SDK remains 36. Only the `default`
-  flavor remains: the former Android-11-only `allstorage` variant cannot run on Android TV 9.
-  Android 9 uses its ordinary runtime storage permissions.
-* With both matching ARM libraries installed, `:app:assembleDefaultDebug` produces
-  `app/build/outputs/apk/default/debug/app-default-universal-debug.apk` for ARM32 and ARM64.
+* Leanback is required. The minimum SDK is 31; the target SDK remains 36. Only the `default`
+  flavor remains, with all-files access. Legacy storage flags and separate read/write/media
+  permission requests have been removed. This sideloaded TV build does not depend on a system
+  file-picker app and no longer installs on Android TV 9/10/11.
+* With matching ARM32 libraries installed, `:app:assembleDefaultDebug` produces
+  `app/build/outputs/apk/default/debug/app-default-debug.apk` for `armeabi-v7a` only.
   Debug APKs use a development signature and cannot replace an official differently signed APK.
+* `:app:assembleDefaultRelease` produces `app-default-release-unsigned.apk` under
+  `app/build/outputs/apk/default/release/`, with code/resource shrinking enabled. Sign it with the
+  existing dedicated Release key. Version codes now use a single increasing sequence above the
+  previous universal APK's 8049, allowing upgrades without uninstalling or losing playback history.
+  Both APKs and app bundles exclude ARM64/x86 libraries without removing playback codecs or features.
 * Hardware decoding and rendering defaults are unchanged. Sony-specific HDR, audio passthrough
   and refresh-rate behavior require verification on the physical TV.
 
@@ -76,7 +95,7 @@ task alone does not produce a working player when `app/src/main/jniLibs` is empt
 
 ### Testing these customizations
 
-With the native libraries present and an Android device/emulator connected, run:
+With the ARM32 native libraries present and a device/emulator supporting `armeabi-v7a` connected, run:
 
 ```sh
 ./gradlew :app:testDefaultDebugUnitTest :app:connectedDefaultDebugAndroidTest
@@ -87,20 +106,39 @@ and three chapters. They select software decoding to avoid emulator hardware-cod
 To regenerate the fixture, run `sh app/src/androidTest/generate-fixture.sh` with FFmpeg on `PATH`
 or provide its executable through `FFMPEG`.
 
-The TV changes were validated with 7 JVM tests, 15 integration tests on Android 9/API 28,
-and 16 integration tests on an Android TV/API 34 image. The API-28 AVD has a TV-sized display
-but uses a default Android system image without Leanback; TV-specific system behavior was checked
-separately on API 34. The MediaStore test requires API 29 and is excluded on API 28.
+The TV changes are validated with 7 JVM tests and 23 integration tests on an Android TV/API 34 image.
+The minimum SDK is checked in the packaged app. Earlier API-28 test results apply only to previous
+builds, not this Android TV 12+ package.
+The direct-filesystem subtitle-toolbar test runs with all-files access.
+It checks the actual video directory, subtitle selection, cancellation and the
+saved media-only filter.
+The single-click subtitle-dialog test
+checks all four embedded tracks and Off, selection persistence and cancellation. Subtitle-delay
+tests check primary/secondary timing, cancellation and disabled-state behavior.
+Permission tests check cancellation, fallback settings and devices without either settings activity;
+none of those paths launch a system document picker.
+Run the public-folder subtitle test with all-files access enabled, and the permission-denial
+tests with it disabled. Set the state before instrumentation using
+`adb shell appops set --uid is.xyz.mpv MANAGE_EXTERNAL_STORAGE allow` or `default`.
+Android restarts the app when this permission changes, so do not change it during an instrumentation run.
 Emulator tests do not establish hardware-decoder, HDR or passthrough compatibility on a physical TV.
 
-The local ARM32/ARM64 builds reuse native libraries from the official `2026-09-17` release after verifying
+The previous universal builds reused native libraries from the official `2026-09-17` release after verifying
 that `app/src/main/jni` and `MPVLib.kt` are unchanged relative to that tag. The upstream
 `app-default-arm64-v8a-release.apk` SHA-256 is
 `0b0e0a534dd6b8d2b117f06952e0600064ad97702e48bff02543e3e32107803d`.
 The matching `app-default-armeabi-v7a-release.apk` SHA-256 is
 `30c63f5528530f56cdece5d6466c749976f01bdcd8c8e67ae76e70a54b7243aa`.
 Libraries extracted into `app/src/main/libs/` are local build dependencies, not committed binaries.
-Other architectures require their own matching upstream libraries or a native source build.
+The current Sony X90J build retains those verified ARM32 libraries and excludes the ARM64 libraries
+from the package. Earlier ARM64-emulator integration results above validate the shared playback/UI
+code, not execution of this ARM32 package; installation and hardware playback still need a compatible TV.
+Future native source builds also target API 31; their CI prefix cache is separate from earlier
+low-API builds. The reused official native libraries remain unchanged and are compatible with the
+new minimum SDK; changing the APK's minimum SDK does not rebuild those libraries.
+Release 8050 is 30.11 MiB, down from the previous universal Release's 60.59 MiB (50.3% smaller).
+Its APK and app bundle contain only the same ten verified ARM32 native libraries. The seven JVM tests,
+debug/release lint checks, Release signature and APK alignment checks pass.
 
 ### Library?
 
