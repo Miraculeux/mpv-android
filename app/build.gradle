@@ -9,7 +9,7 @@ android {
         targetSdk 36
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        versionCode 8054
+        versionCode 8056
         versionName "2026-11-14-x90j-tv12"
 
         ndk {

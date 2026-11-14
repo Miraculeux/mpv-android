@@ -57,6 +57,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     private var activityIsForeground = true
     private var didResumeBackgroundPlayback = false
     private var userIsOperatingSeekbar = false
+    private val pressedKeys = mutableSetOf<Int>()
 
     private var toast: Toast? = null
 
@@ -117,8 +118,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
 
         override fun run() {
-            if (controlsShouldBeVisible())
+            if (controlsShouldBeVisible() || pressedKeys.isNotEmpty() ||
+                !activityIsForeground || !window.decorView.hasWindowFocus())
                 return
+            player.requestFocus()
             binding.controls.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION).setListener(listener)
         }
     }
@@ -157,18 +160,20 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     private fun initListeners() {
         with (binding) {
-            prevBtn.setOnClickListener { playlistPrev() }
-            nextBtn.setOnClickListener { playlistNext() }
-            cycleAudioBtn.setOnClickListener { cycleAudio() }
-            cycleSubsBtn.setOnClickListener { pickSub() }
+            prevBtn.setOnClickListener { showControls(); playlistPrev() }
+            nextBtn.setOnClickListener { showControls(); playlistNext() }
+            cycleAudioBtn.setOnClickListener { showControls(); cycleAudio() }
+            cycleSubsBtn.setOnClickListener { showControls(); pickSub() }
             openSubsBtn.setOnClickListener {
+                showControls()
                 openExternalSubtitles()
             }
-            subDelayBtn.setOnClickListener { openSubtitleDelay() }
-            playBtn.setOnClickListener { player.cyclePause() }
-            cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
-            cycleSpeedBtn.setOnClickListener { cycleSpeed() }
+            subDelayBtn.setOnClickListener { showControls(); openSubtitleDelay() }
+            playBtn.setOnClickListener { showControls(); player.cyclePause() }
+            cycleDecoderBtn.setOnClickListener { showControls(); player.cycleHwdec() }
+            cycleSpeedBtn.setOnClickListener { showControls(); cycleSpeed() }
             playbackDurationTxt.setOnClickListener {
+                showControls()
                 useTimeRemaining = !useTimeRemaining
                 updatePlaybackPos(psc.positionSec)
                 updatePlaybackDuration(psc.durationSec)
@@ -312,6 +317,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
         // Suppress any further callbacks
         activityIsForeground = false
+        fadeHandler.removeCallbacksAndMessages(null)
+        binding.controls.animate().cancel()
 
         if (becomingNoisyReceiverRegistered) {
             unregisterReceiver(becomingNoisyReceiver)
@@ -421,6 +428,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         val shouldBackground = shouldBackground()
 
         activityIsForeground = false
+        pressedKeys.clear()
+        userIsOperatingSeekbar = false
+        fadeHandler.removeCallbacks(fadeRunnable)
+        binding.controls.animate().cancel()
         eventUiHandler.removeCallbacksAndMessages(null)
         if (playerInitialized) {
             playbackSession.saveCurrent()
@@ -605,8 +616,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     private var useAudioUI = false
 
-    private fun pauseForDialog(): StateRestoreCallback {
-        val useKeepOpen = when (noUIPauseMode) {
+    private fun pauseForDialog(keepPlaying: Boolean = false): StateRestoreCallback {
+        val useKeepOpen = keepPlaying || when (noUIPauseMode) {
             "always" -> true
             "audio-only" -> isPlayingAudioOnly()
             else -> false // "never"
@@ -636,7 +647,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     private fun controlsShouldBeVisible(): Boolean {
-        return useAudioUI || binding.controls.hasFocus() || userIsOperatingSeekbar
+        return userIsOperatingSeekbar
     }
 
     /** Make controls visible, also controls the timeout until they fade. */
@@ -659,7 +670,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
 
         // add a new callback to hide the controls once again
-        if (!controlsShouldBeVisible())
+        if (!controlsShouldBeVisible() && pressedKeys.isEmpty() &&
+            activityIsForeground && window.decorView.hasWindowFocus())
             fadeHandler.postDelayed(fadeRunnable, CONTROLS_DISPLAY_TIMEOUT)
     }
 
@@ -667,6 +679,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     fun hideControls() {
         if (controlsShouldBeVisible())
             return
+        fadeHandler.removeCallbacks(fadeRunnable)
+        player.requestFocus()
         // use GONE here instead of INVISIBLE (which makes more sense) because of Android bug with surface views
         // see http://stackoverflow.com/a/12655713/2606891
         binding.controls.visibility = View.GONE
@@ -699,6 +713,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
+        when (ev.action) {
+            KeyEvent.ACTION_DOWN -> pressedKeys.add(ev.keyCode)
+            KeyEvent.ACTION_UP -> pressedKeys.remove(ev.keyCode)
+        }
+        if (binding.controls.isVisible)
+            showControls()
         // try built-in event handler first, forward all other events to libmpv
         val handled = interceptDpad(ev) ||
                 (ev.action == KeyEvent.ACTION_DOWN && interceptKeyDown(ev)) ||
@@ -707,6 +727,25 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             return true
         }
         return super.dispatchKeyEvent(ev)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::binding.isInitialized && activityIsForeground && binding.controls.isVisible)
+            showControls()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!::binding.isInitialized)
+            return
+        if (hasFocus && activityIsForeground && !isFinishing && binding.controls.isVisible) {
+            showControls()
+        } else {
+            pressedKeys.clear()
+            fadeHandler.removeCallbacks(fadeRunnable)
+            binding.controls.animate().cancel()
+        }
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
@@ -824,8 +863,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     private fun onBackPressedImpl() {
-        if (binding.controls.hasFocus() ||
-            (!useAudioUI && binding.controls.isVisible)) {
+        if (binding.controls.isVisible) {
             dismissControls()
             return
         }
@@ -1207,22 +1245,54 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             showToast("${getString(R.string.track_subs)} ${getString(R.string.track_off)}")
             return
         }
-        val restore = pauseForDialog()
+        val hasSecondary = player.secondarySid != -1
+        val delay1 = player.subDelay
+        val delay2 = if (hasSecondary) player.secondarySubDelay else null
+        val fontScale1 = MPVLib.getPropertyDouble("sub-scale")
+        val fontScale2 = if (hasSecondary) MPVLib.getPropertyDouble("secondary-sub-scale") else null
+        if (delay1 == null || fontScale1 == null ||
+            (hasSecondary && (delay2 == null || fontScale2 == null))) {
+            Log.e(TAG, "Unable to read subtitle settings")
+            showToast(getString(R.string.sub_settings_unavailable))
+            return
+        }
+        val restore = pauseForDialog(keepPlaying = true)
         val picker = SubDelayDialog(-600.0, 600.0)
+        var confirmed = false
         val dialog = with(AlertDialog.Builder(this)) {
             setTitle(R.string.sub_delay)
             setView(picker.buildView(LayoutInflater.from(context)))
             setPositiveButton(R.string.dialog_ok) { _, _ ->
-                picker.delay1?.let { player.subDelay = it }
-                picker.delay2?.let { player.secondarySubDelay = it }
+                confirmed = true
             }
             setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
-            setOnDismissListener { restore() }
+            setOnDismissListener {
+                picker.onChanged = null
+                if (!confirmed) {
+                    player.subDelay = delay1
+                    delay2?.let { player.secondarySubDelay = it }
+                    MPVLib.setPropertyDouble("sub-scale", fontScale1)
+                    fontScale2?.let { MPVLib.setPropertyDouble("secondary-sub-scale", it) }
+                }
+                restore()
+            }
             create()
         }
-        picker.delay1 = player.subDelay ?: 0.0
-        picker.delay2 = if (player.secondarySid != -1) player.secondarySubDelay else null
+        picker.delay1 = delay1
+        picker.delay2 = delay2
+        picker.fontScale1 = fontScale1
+        picker.fontScale2 = fontScale2
+        picker.onChanged = {
+            player.subDelay = picker.delay1
+            picker.delay2?.let { player.secondarySubDelay = it }
+            MPVLib.setPropertyDouble("sub-scale", picker.fontScale1)
+            picker.fontScale2?.let { MPVLib.setPropertyDouble("secondary-sub-scale", it) }
+        }
         dialog.show()
+        dialog.window?.apply {
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setGravity(Gravity.TOP or Gravity.END)
+        }
     }
 
     private fun updateSubtitleDelayButton() {
@@ -1634,7 +1704,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     companion object {
         private const val TAG = "mpv"
         // how long should controls be displayed on screen (ms)
-        private const val CONTROLS_DISPLAY_TIMEOUT = 5000L
+        private const val CONTROLS_DISPLAY_TIMEOUT = 8000L
         // how long controls fade to disappear (ms)
         private const val CONTROLS_FADE_DURATION = 500L
         private const val REMOTE_SEEK_SECONDS = 10

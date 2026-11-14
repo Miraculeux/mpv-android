@@ -1,73 +1,111 @@
 package `is`.xyz.mpv
 
 import `is`.xyz.mpv.databinding.DialogDecimalBinding
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.EditText
 import androidx.core.view.isVisible
+import java.math.BigDecimal
+import kotlin.math.roundToInt
 
 internal class SubDelayDialog(
     private val rangeMin: Double, private val rangeMax: Double
 ) {
     private lateinit var binding: DialogDecimalBinding
+    var onChanged: (() -> Unit)? = null
 
     fun buildView(layoutInflater: LayoutInflater): View {
         binding = DialogDecimalBinding.inflate(layoutInflater)
 
-        binding.editText.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
-            override fun onTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
-            override fun afterTextChanged(s: Editable?) = handleTextChange(s?.toString(), binding.editText)
-        })
-        binding.editText2.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
-            override fun onTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
-            override fun afterTextChanged(s: Editable?) = handleTextChange(s?.toString(), binding.editText2)
-        })
-        val onClick1 = { delta: Double ->
-            val value = this.delay1 ?: 0.0
-            this.delay1 = (value + delta).coerceIn(rangeMin, rangeMax)
+        binding.editText.isVisible = false
+        binding.editText2.isVisible = false
+        binding.delayValue.isVisible = true
+        binding.delayValue2.isVisible = true
+        arrayOf(binding.btnMinus, binding.btnMinus2).forEach {
+            it.setText(R.string.sub_delay_minus)
         }
-        val onClick2 = { delta: Double ->
-            val value = this.delay2 ?: 0.0
-            this.delay2 = (value + delta).coerceIn(rangeMin, rangeMax)
+        arrayOf(binding.btnPlus, binding.btnPlus2).forEach {
+            it.setText(R.string.sub_delay_plus)
         }
-        binding.btnMinus.setOnClickListener { onClick1(-STEP) }
-        binding.btnPlus.setOnClickListener { onClick1(STEP) }
-        binding.btnMinus2.setOnClickListener { onClick2(-STEP) }
-        binding.btnPlus2.setOnClickListener { onClick2(STEP) }
+        binding.btnMinus.setOnClickListener { delay1 = stepDelay(delay1, -STEP) }
+        binding.btnPlus.setOnClickListener { delay1 = stepDelay(delay1, STEP) }
+        binding.btnMinus2.setOnClickListener { delay2?.let { delay2 = stepDelay(it, -STEP) } }
+        binding.btnPlus2.setOnClickListener { delay2?.let { delay2 = stepDelay(it, STEP) } }
+        binding.rowFontPrimary.isVisible = true
+        binding.fontMinus.setOnClickListener {
+            fontScale1 = (fontScale1 - FONT_STEP).coerceIn(FONT_MIN, FONT_MAX)
+        }
+        binding.fontPlus.setOnClickListener {
+            fontScale1 = (fontScale1 + FONT_STEP).coerceIn(FONT_MIN, FONT_MAX)
+        }
+        binding.fontMinus2.setOnClickListener {
+            fontScale2?.let { fontScale2 = (it - FONT_STEP).coerceIn(FONT_MIN, FONT_MAX) }
+        }
+        binding.fontPlus2.setOnClickListener {
+            fontScale2?.let { fontScale2 = (it + FONT_STEP).coerceIn(FONT_MIN, FONT_MAX) }
+        }
 
         return binding.root
     }
 
-    private fun handleTextChange(s: String?, editText: EditText) {
-        val value = s?.toDoubleOrNull() ?: return
-        val valueBounded = value.coerceIn(rangeMin, rangeMax)
-        if (valueBounded != value)
-            editText.setText(valueBounded.toString())
-    }
+    private fun stepDelay(value: Double, delta: Double): Double =
+        BigDecimal.valueOf(value).add(BigDecimal.valueOf(delta)).toDouble().coerceIn(rangeMin, rangeMax)
 
     /** Primary sub delay */
-    var delay1: Double?
-        set(v) = binding.editText.setText(v!!.toString())
-        get() = binding.editText.text.toString().toDoubleOrNull()
+    var delay1: Double = 0.0
+        set(value) {
+            field = value
+            binding.delayValue.text = binding.root.context.getString(R.string.sub_delay_seconds, value)
+            binding.btnMinus.isEnabled = value > rangeMin
+            binding.btnPlus.isEnabled = value < rangeMax
+            onChanged?.invoke()
+        }
 
     /**
      * Secondary sub delay. Set to null to hide related UI parts.
      */
-    var delay2: Double?
+    var delay2: Double? = null
         set(v) {
+            field = v
             arrayOf(binding.label1, binding.label2, binding.rowSecondary).forEach {
                 it.isVisible = v != null
             }
-            if (v != null)
-                binding.editText2.setText(v.toString())
+            if (v != null) {
+                binding.delayValue2.text = binding.root.context.getString(R.string.sub_delay_seconds, v)
+                binding.btnMinus2.isEnabled = v > rangeMin
+                binding.btnPlus2.isEnabled = v < rangeMax
+            }
+            onChanged?.invoke()
         }
-        get() = binding.editText2.text.toString().toDoubleOrNull()
+
+    var fontScale1: Double = 1.0
+        set(value) {
+            field = value
+            val percentage = (value * 100).roundToInt()
+            binding.fontScaleValue.text = binding.root.context.getString(
+                R.string.sub_font_percentage, percentage)
+            binding.fontMinus.isEnabled = percentage > FONT_MIN * 100
+            binding.fontPlus.isEnabled = percentage < FONT_MAX * 100
+            onChanged?.invoke()
+        }
+
+    var fontScale2: Double? = null
+        set(value) {
+            field = value
+            binding.rowFontSecondary.isVisible = value != null
+            if (value != null) {
+                val percentage = (value * 100).roundToInt()
+                binding.fontScaleValue2.text = binding.root.context.getString(
+                    R.string.sub_font_percentage, percentage)
+                binding.fontMinus2.isEnabled = percentage > FONT_MIN * 100
+                binding.fontPlus2.isEnabled = percentage < FONT_MAX * 100
+            }
+            onChanged?.invoke()
+        }
 
     companion object {
-        private const val STEP = 1.0
+        private const val STEP = 0.1
+        private const val FONT_STEP = 0.1
+        private const val FONT_MIN = 0.1
+        private const val FONT_MAX = 100.0
     }
 }

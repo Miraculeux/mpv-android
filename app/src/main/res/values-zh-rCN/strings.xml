@@ -68,6 +68,11 @@
     <string name="aspect_ratio">纵横比</string>
     <string name="audio_delay">音频延迟</string>
     <string name="sub_delay">字幕延迟</string>
+    <string name="sub_font_size">字幕字号</string>
+    <string name="sub_settings_unavailable">无法读取字幕设置</string>
+    <string name="sub_delay_seconds">%1$+.2f 秒</string>
+    <string name="sub_delay_minus">-0.1 秒</string>
+    <string name="sub_delay_plus">+0.1 秒</string>
     <string name="notice_show_all_files">显示所有文件</string>
     <string name="notice_show_media_files">仅显示媒体文件</string>
 

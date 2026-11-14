@@ -17,6 +17,9 @@ import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -520,12 +523,97 @@ class PlaybackIntegrationTest {
         scenario!!.onActivity { assertFalse(it.isFinishing) }
     }
 
-    @Test fun subtitleDelayToolbarAdjustsBothTracksAndCancelKeepsTiming() {
+    private fun assertToolbarHidesAfterEightSeconds(start: Long) {
+        SystemClock.sleep((start + 7600 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        scenario!!.onActivity {
+            assertTrue(it.findViewById<View>(R.id.controls).isShown)
+            assertEquals(1f, it.findViewById<View>(R.id.controls).alpha, 0.001f)
+        }
+        await(description = { "toolbar hidden after eight idle seconds" }) {
+            var hidden = false
+            scenario!!.onActivity { hidden = !it.findViewById<View>(R.id.controls).isShown }
+            hidden
+        }
+        val elapsed = SystemClock.elapsedRealtime() - start
+        assertTrue("Eight-second timeout plus fade took $elapsed ms", elapsed in 7900L..9500L)
+        scenario!!.onActivity { assertTrue(it.findViewById<View>(R.id.player).hasFocus()) }
+    }
+
+    @Test fun focusedPausedToolbarHidesAfterEightSecondsAndReturnsRemoteSeekingToPlayer() {
         open()
         seek(15.0)
+        focusToolbarButton(R.id.playBtn)
+        assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
+        assertEquals(true, MPVLib.getPropertyBoolean("pause"))
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        await { (MPVLib.getPropertyDouble("time-pos") ?: -100.0) in 4.5..5.5 }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+        await { (MPVLib.getPropertyDouble("time-pos") ?: -100.0) in 14.5..15.5 }
+    }
+
+    @Test fun remoteNavigationRestartsTheFullEightSecondToolbarTimeout() {
+        open()
+        focusToolbarButton(R.id.playBtn)
+        SystemClock.sleep(4000)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        scenario!!.onActivity { assertTrue(it.findViewById<View>(R.id.prevBtn).hasFocus()) }
+        assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
+    }
+
+    @Test fun audioOnlyToolbarAlsoHidesAndBackDismissesAnUnfocusedOverlay() {
+        val config = File(context.filesDir, "mpv.conf")
+        config.writeText("vid=no\n")
+        try {
+            open()
+            await(description = { "audio-only toolbar" }) {
+                var audioOnly = false
+                scenario!!.onActivity {
+                    audioOnly = it.findViewById<View>(R.id.cycleSubsBtn)?.isShown != true
+                }
+                audioOnly
+            }
+            scenario!!.onActivity {
+                assertTrue(it.findViewById<View>(R.id.controls).isShown)
+                assertTrue(it.findViewById<View>(R.id.player).requestFocus())
+            }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            scenario!!.onActivity {
+                assertFalse(it.isFinishing)
+                assertFalse(it.findViewById<View>(R.id.controls).isShown)
+            }
+            focusToolbarButton(R.id.playBtn)
+            assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
+        } finally {
+            config.delete()
+        }
+    }
+
+    @Test fun heldRemoteKeyKeepsToolbarVisibleUntilEightSecondsAfterRelease() {
+        open()
+        focusToolbarButton(R.id.playBtn)
+        val downTime = SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, 0))
+        SystemClock.sleep(9000)
+        scenario!!.onActivity {
+            assertTrue(it.findViewById<View>(R.id.controls).isShown)
+            assertEquals(1f, it.findViewById<View>(R.id.controls).alpha, 0.001f)
+        }
+        instrumentation.sendKeySync(KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+            KeyEvent.KEYCODE_DPAD_LEFT, 0))
+        assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
+    }
+
+    @Test fun subtitleDelayToolbarAdjustsBothTracksAndCancelKeepsTimingAndFontSize() {
+        open()
+        seek(2.0)
         MPVLib.setPropertyInt("secondary-sid", 2)
         MPVLib.setPropertyDouble("sub-delay", 0.25)
         MPVLib.setPropertyDouble("secondary-sub-delay", -0.5)
+        MPVLib.setPropertyDouble("sub-scale", 1.0)
+        MPVLib.setPropertyDouble("secondary-sub-scale", 1.3)
+        val originalKeepOpen = MPVLib.getPropertyString("keep-open")
+        MPVLib.setPropertyBoolean("pause", false)
         val automation = instrumentation.uiAutomation
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -543,33 +631,146 @@ class PlaybackIntegrationTest {
             await(description = { "subtitle-delay dialog ready" }) { nodes("btnPlus").isNotEmpty() }
         }
         openDelay()
-        assertEquals("0.25", nodes("editText").single().text.toString())
-        assertEquals("-0.5", nodes("editText2").single().text.toString())
+        assertEquals(context.getString(R.string.sub_delay_seconds, 0.25),
+            nodes("delayValue").single().text.toString())
+        assertEquals(context.getString(R.string.sub_delay_seconds, -0.5),
+            nodes("delayValue2").single().text.toString())
+        assertFalse(nodes("editText").any { it.isVisibleToUser })
+        assertFalse(nodes("editText2").any { it.isVisibleToUser })
+        assertEquals(false, MPVLib.getPropertyBoolean("pause"))
+        val playingPosition = MPVLib.getPropertyDouble("time-pos")!!
+        await { (MPVLib.getPropertyDouble("time-pos") ?: 0.0) > playingPosition + 1.0 }
+        scenario!!.onActivity {
+            val root = WindowInspector.getGlobalWindowViews().single {
+                it.findViewById<View>(R.id.delayValue)?.isShown == true
+            }
+            val params = root.layoutParams as? WindowManager.LayoutParams
+                ?: error("Subtitle dialog has no window parameters")
+            assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            assertEquals(Gravity.TOP or Gravity.END, params.gravity)
+        }
+        assertEquals("100%", nodes("fontScaleValue").single().text.toString())
+        assertEquals("130%", nodes("fontScaleValue2").single().text.toString())
         assertTrue(nodes("btnPlus").single()
+            .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS))
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        await { kotlin.math.abs(MPVLib.getPropertyDouble("sub-delay")!! - 0.35) < 0.0001 }
+        assertEquals(context.getString(R.string.sub_delay_seconds, 0.35),
+            nodes("delayValue").single().text.toString())
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+        await { nodes("fontPlus").single().isFocused }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        await { nodes("fontScaleValue").single().text.toString() == "110%" }
+        assertTrue(nodes("fontPlus").single()
             .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertEquals("120%", nodes("fontScaleValue").single().text.toString())
+        assertTrue(nodes("fontMinus2").single()
+            .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertEquals("120%", nodes("fontScaleValue2").single().text.toString())
+        assertEquals(1.2, MPVLib.getPropertyDouble("sub-scale")!!, 0.0001)
+        assertEquals(1.2, MPVLib.getPropertyDouble("secondary-sub-scale")!!, 0.0001)
         assertTrue(nodes("btnMinus2").single()
             .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertEquals(0.35, MPVLib.getPropertyDouble("sub-delay")!!, 0.0001)
+        assertEquals(-0.6, MPVLib.getPropertyDouble("secondary-sub-delay")!!, 0.0001)
         val ok = automation.rootInActiveWindow.findAccessibilityNodeInfosByText(
             context.getString(R.string.dialog_ok)).first()
         assertTrue(ok.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-        await { MPVLib.getPropertyDouble("sub-delay") == 1.25 &&
-            MPVLib.getPropertyDouble("secondary-sub-delay") == -1.5 }
-        assertEquals(true, MPVLib.getPropertyBoolean("pause"))
-        MPVLib.setPropertyBoolean("pause", false)
+        await { MPVLib.getPropertyString("keep-open") == originalKeepOpen }
+        assertEquals(false, MPVLib.getPropertyBoolean("pause"))
+        assertEquals(1.2, MPVLib.getPropertyDouble("sub-scale")!!, 0.0001)
+        assertEquals(1.2, MPVLib.getPropertyDouble("secondary-sub-scale")!!, 0.0001)
         openDelay()
+        assertTrue(nodes("fontMinus").single()
+            .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue(nodes("fontPlus2").single()
+            .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
         assertTrue(nodes("btnMinus").single()
             .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
         assertTrue(nodes("btnPlus2").single()
             .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertEquals(0.25, MPVLib.getPropertyDouble("sub-delay")!!, 0.0001)
+        assertEquals(-0.5, MPVLib.getPropertyDouble("secondary-sub-delay")!!, 0.0001)
+        assertEquals(1.1, MPVLib.getPropertyDouble("sub-scale")!!, 0.0001)
+        assertEquals(1.3, MPVLib.getPropertyDouble("secondary-sub-scale")!!, 0.0001)
+        assertEquals(false, MPVLib.getPropertyBoolean("pause"))
         await {
             var focused = false
             scenario!!.onActivity { focused = !it.window.decorView.hasWindowFocus() }
             focused
         }
+        SystemClock.sleep(9000)
+        scenario!!.onActivity {
+            assertTrue(it.findViewById<View>(R.id.controls).isShown)
+            assertEquals(1f, it.findViewById<View>(R.id.controls).alpha, 0.001f)
+        }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        await { MPVLib.getPropertyBoolean("pause") == false }
-        assertEquals(1.25, MPVLib.getPropertyDouble("sub-delay")!!, 0.001)
-        assertEquals(-1.5, MPVLib.getPropertyDouble("secondary-sub-delay")!!, 0.001)
+        await { MPVLib.getPropertyString("keep-open") == originalKeepOpen }
+        assertEquals(false, MPVLib.getPropertyBoolean("pause"))
+        MPVLib.setPropertyBoolean("pause", true)
+        assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
+        assertEquals(0.35, MPVLib.getPropertyDouble("sub-delay")!!, 0.001)
+        assertEquals(-0.6, MPVLib.getPropertyDouble("secondary-sub-delay")!!, 0.001)
+        assertEquals(1.2, MPVLib.getPropertyDouble("sub-scale")!!, 0.0001)
+        assertEquals(1.2, MPVLib.getPropertyDouble("secondary-sub-scale")!!, 0.0001)
+        openDelay()
+        assertTrue(nodes("btnPlus").single()
+            .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertEquals(true, MPVLib.getPropertyBoolean("pause"))
+        assertEquals(0.45, MPVLib.getPropertyDouble("sub-delay")!!, 0.0001)
+        val cancel = automation.rootInActiveWindow.findAccessibilityNodeInfosByText(
+            context.getString(R.string.dialog_cancel)).first()
+        assertTrue(cancel.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        await { MPVLib.getPropertyString("keep-open") == originalKeepOpen }
+        assertEquals(true, MPVLib.getPropertyBoolean("pause"))
+        assertEquals(0.35, MPVLib.getPropertyDouble("sub-delay")!!, 0.0001)
+    }
+
+    @Test fun subtitleFontMinimumAndSecondaryVisibilityDoNotAffectOtherDecimalPickers() {
+        open()
+        scenario!!.onActivity {
+            val picker = SubDelayDialog(-600.0, 600.0)
+            val view = picker.buildView(it.layoutInflater)
+            picker.delay1 = 0.0
+            picker.delay2 = null
+            picker.fontScale1 = 0.1
+            picker.fontScale2 = null
+            assertEquals(View.GONE, view.findViewById<View>(R.id.editText).visibility)
+            assertFalse(view.findViewById<View>(R.id.delayValue).isFocusable)
+            repeat(10) { view.findViewById<View>(R.id.btnMinus).performClick() }
+            assertEquals(-1.0, picker.delay1, 0.0)
+            repeat(10) { view.findViewById<View>(R.id.btnPlus).performClick() }
+            assertEquals(0.0, picker.delay1, 0.0)
+            picker.delay1 = 600.0
+            assertFalse(view.findViewById<View>(R.id.btnPlus).isEnabled)
+            picker.delay1 = -600.0
+            assertFalse(view.findViewById<View>(R.id.btnMinus).isEnabled)
+            picker.delay2 = 599.95
+            view.findViewById<View>(R.id.btnPlus2).performClick()
+            assertEquals(600.0, picker.delay2!!, 0.0)
+            assertFalse(view.findViewById<View>(R.id.btnPlus2).isEnabled)
+            picker.delay2 = null
+            assertFalse(view.findViewById<View>(R.id.fontMinus).isEnabled)
+            assertEquals(View.GONE, view.findViewById<View>(R.id.rowFontSecondary).visibility)
+            view.findViewById<View>(R.id.fontPlus).performClick()
+            assertEquals(0.2, picker.fontScale1, 0.0001)
+            view.findViewById<View>(R.id.fontMinus).performClick()
+            assertEquals(0.1, picker.fontScale1, 0.0001)
+            assertFalse(view.findViewById<View>(R.id.fontMinus).isEnabled)
+            picker.fontScale1 = 1.0
+            repeat(9) { view.findViewById<View>(R.id.fontMinus).performClick() }
+            assertEquals(0.1, picker.fontScale1, 0.0001)
+            assertFalse(view.findViewById<View>(R.id.fontMinus).isEnabled)
+            picker.fontScale1 = 100.0
+            assertFalse(view.findViewById<View>(R.id.fontPlus).isEnabled)
+            picker.fontScale2 = 1.0
+            assertEquals(View.VISIBLE, view.findViewById<View>(R.id.rowFontSecondary).visibility)
+            val decimalView = DecimalPickerDialog(-600.0, 600.0).buildView(it.layoutInflater)
+            assertEquals(View.GONE, decimalView.findViewById<View>(R.id.rowFontPrimary).visibility)
+            assertEquals(View.GONE, decimalView.findViewById<View>(R.id.rowFontSecondary).visibility)
+            assertEquals(View.VISIBLE, decimalView.findViewById<View>(R.id.editText).visibility)
+            assertEquals(View.GONE, decimalView.findViewById<View>(R.id.delayValue).visibility)
+        }
     }
 
     @Test fun subtitleDelayButtonFollowsPrimaryAndSecondarySelectionAndMenuOnlyTogglesControls() {

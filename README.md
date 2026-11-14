@@ -33,12 +33,21 @@ and must not be committed.
   arrows also seek 10 seconds. Click the subtitle selector to list every subtitle track, including
   Off, and select one directly; primary/secondary subtitle selection remains available.
   Hold OK on audio, speed or decoder for their pickers.
-* Controls remain visible while focused; unfocused overlays fade after five seconds.
+* The bottom toolbar fades out after eight seconds without input, even when a button has focus,
+  playback is paused or media is audio-only. Remote actions restart the timer. Holding a key or
+  dragging the seek bar keeps controls visible; closing a dialog starts a fresh eight-second timer.
+  Automatic hiding returns focus to the video so hidden controls do not consume remote keys.
 * The home screen initially focuses local files. A separate subtitle-file button beside the
   subtitle selector opens external subtitles directly in the video's accessible folder.
   The top-right tools button and its playback/advanced menus have been removed. Their subtitle-delay
   function is now a clock button beside external subtitles, directly in the bottom toolbar.
-  It adjusts primary and secondary subtitle timing and is disabled when both subtitles are Off.
+  It adjusts primary and secondary subtitle timing and font size independently. Font size changes
+  in ten-percentage-point steps (100%, 110%, 120%), with a minimum of 10%. Delay uses remote-friendly
+  -0.1/+0.1-second buttons and read-only values instead of keyboard input. Timing and font edits
+  preview immediately while playback continues; already-paused playback stays paused.
+  The non-dimming panel sits at the top-right to leave the bottom subtitles visible.
+  OK keeps changes; Cancel or Back restores the original values. Changes affect the current player session.
+  The button is disabled when both subtitles are Off.
   Subtitle browsing ignores the video-only file filter without changing its saved preference.
   It skips the file/URL choice screen and uses the built-in browser, not a system document picker.
   Grant all-files access once so the browser can read subtitle files as well as videos.
@@ -114,7 +123,10 @@ It checks the actual video directory, subtitle selection, cancellation and the
 saved media-only filter.
 The single-click subtitle-dialog test
 checks all four embedded tracks and Off, selection persistence and cancellation. Subtitle-delay
-tests check primary/secondary timing, cancellation and disabled-state behavior.
+tests check live 0.1-second timing and ten-percentage-point font steps for both tracks,
+continued playback, paused-state preservation, cancellation rollback, read-only timing,
+font limits and disabled-state behavior. Inactivity tests measure the real eight-second
+toolbar timeout, remote-input resets, held-key protection and dialog suspension.
 Permission tests check cancellation, fallback settings and devices without either settings activity;
 none of those paths launch a system document picker.
 Run the public-folder subtitle test with all-files access enabled, and the permission-denial

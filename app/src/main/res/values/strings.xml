@@ -71,6 +71,12 @@
     <string name="aspect_ratio">Aspect ratio</string>
     <string name="audio_delay">Audio delay</string>
     <string name="sub_delay">Subtitle delay</string>
+    <string name="sub_font_size">Subtitle font size</string>
+    <string name="sub_font_percentage" translatable="false">%1$d%%</string>
+    <string name="sub_settings_unavailable">Unable to read subtitle settings</string>
+    <string name="sub_delay_seconds">%1$+.2f s</string>
+    <string name="sub_delay_minus">-0.1 s</string>
+    <string name="sub_delay_plus">+0.1 s</string>
     <string name="notice_show_all_files">Showing all files</string>
     <string name="notice_show_media_files">Showing media files only</string>
     <string name="option_remember_choice">Remember choice on next startup</string>
