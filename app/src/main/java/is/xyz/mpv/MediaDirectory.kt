@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.RemoteException
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -40,7 +41,8 @@ internal class MediaDirectory(private val context: Context) {
 
     fun original(path: String): String = origins.getString(path, path) ?: path
 
-    fun list(path: String): Listing {
+    fun list(path: String, cancellation: CancellationSignal? = null): Listing {
+        cancellation?.throwIfCanceled()
         val source = original(path)
         try {
             val uri = Uri.parse(source)
@@ -49,15 +51,15 @@ internal class MediaDirectory(private val context: Context) {
                 uri.scheme == "file" -> uri.path?.let(::File)
                 else -> null
             }
-            if (local != null) return listFiles(local, source)
+            if (local != null) return listFiles(local, source, cancellation)
             if (uri.scheme != "content") return Listing(null, emptyList(), source)
 
             if (DocumentsContract.isDocumentUri(context, uri)) {
                 val location = documentParent(uri)
-                if (location != null) return listDocuments(location, uri)
+                if (location != null) return listDocuments(location, uri, cancellation)
             }
             if (uri.authority == MediaStore.AUTHORITY) {
-                return listMediaStore(uri)
+                return listMediaStore(uri, cancellation)
             }
             Log.w("mpv", "No accessible parent directory for $source")
         } catch (e: SecurityException) {
@@ -74,11 +76,13 @@ internal class MediaDirectory(private val context: Context) {
         return Listing(null, emptyList(), source)
     }
 
-    private fun listFiles(file: File, source: String): Listing {
+    private fun listFiles(file: File, source: String, cancellation: CancellationSignal?): Listing {
         val parent = file.parentFile ?: return Listing(null, emptyList(), source)
         val children = parent.listFiles() ?: throw IOException("Cannot list $parent")
-        val files = children.filter { it.isFile && isVideo(it.name, "") }
-            .map { it.name to it.absolutePath }
+        val files = children.mapNotNull {
+            cancellation?.throwIfCanceled()
+            if (isVideo(it.name, "") && it.isFile) it.name to it.absolutePath else null
+        }
         return Listing(fileLocation(parent), PlaybackRules.sortedVideos(files), file.path)
     }
 
@@ -136,7 +140,7 @@ internal class MediaDirectory(private val context: Context) {
         return null
     }
 
-    private fun listDocuments(location: Location, current: Uri): Listing {
+    private fun listDocuments(location: Location, current: Uri, cancellation: CancellationSignal?): Listing {
         val tree = requireNotNull(location.tree)
         val parent = requireNotNull(location.document)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
@@ -144,10 +148,11 @@ internal class MediaDirectory(private val context: Context) {
         val files = mutableListOf<Pair<String, String>>()
         val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val cursor = context.contentResolver.query(children, columns, null, null, null)
+        val cursor = context.contentResolver.query(children, columns, null, null, null, cancellation)
             ?: throw IOException("Provider did not list $parent")
         cursor.use {
             while (it.moveToNext()) {
+                cancellation?.throwIfCanceled()
                 val name = it.getString(1) ?: ""
                 if (isVideo(name, it.getString(2) ?: "")) {
                     files.add(name to DocumentsContract.buildDocumentUriUsingTree(tree,
@@ -161,19 +166,19 @@ internal class MediaDirectory(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun listMediaStore(uri: Uri): Listing {
+    private fun listMediaStore(uri: Uri, cancellation: CancellationSignal?): Listing {
         val resolver = context.contentResolver
         val columns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.RELATIVE_PATH,
                 MediaStore.MediaColumns.VOLUME_NAME)
         else arrayOf(MediaStore.MediaColumns.DATA)
-        val cursor = resolver.query(uri, columns, null, null, null)
+        val cursor = resolver.query(uri, columns, null, null, null, cancellation)
             ?: throw IOException("MediaStore did not resolve $uri")
         cursor.use {
             if (!it.moveToFirst()) throw IOException("MediaStore entry no longer exists")
             val filename = it.getString(0)
             if (filename != null && File(filename).parentFile?.canRead() == true)
-                return listFiles(File(filename), uri.toString())
+                return listFiles(File(filename), uri.toString(), cancellation)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val relative = it.getString(1) ?: return Listing(null, emptyList(), uri.toString())
                 val volume = it.getString(2) ?: return Listing(null, emptyList(), uri.toString())
@@ -181,9 +186,13 @@ internal class MediaDirectory(private val context: Context) {
                 val files = mutableListOf<Pair<String, String>>()
                 resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID,
                     MediaStore.MediaColumns.DISPLAY_NAME),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(relative), null)?.use { rows ->
-                    while (rows.moveToNext()) files.add(rows.getString(1) to
-                        ContentUris.withAppendedId(collection, rows.getLong(0)).toString())
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(relative), null,
+                    cancellation)?.use { rows ->
+                    while (rows.moveToNext()) {
+                        cancellation?.throwIfCanceled()
+                        files.add(rows.getString(1) to
+                            ContentUris.withAppendedId(collection, rows.getLong(0)).toString())
+                    }
                 } ?: throw IOException("MediaStore did not list $relative")
                 val current = ContentUris.withAppendedId(collection, ContentUris.parseId(uri)).toString()
                 return Listing(null, PlaybackRules.sortedVideos(files), current)

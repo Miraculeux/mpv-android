@@ -2,7 +2,9 @@ package `is`.xyz.mpv
 
 import android.content.Context
 import android.os.Handler
+import android.os.CancellationSignal
 import android.os.Looper
+import android.os.OperationCanceledException
 import android.preference.PreferenceManager
 import android.util.Log
 import java.util.concurrent.Executors
@@ -17,6 +19,7 @@ internal class PlaybackSession(
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private val handler = Handler(Looper.getMainLooper())
     private val directoryWorker = Executors.newSingleThreadExecutor()
+    private val directoryCancellation = CancellationSignal()
     private val stateLock = Any()
     @Volatile private var closed = false
     @Volatile private var loaded = false
@@ -217,12 +220,20 @@ internal class PlaybackSession(
     }
 
     private fun loadDirectory(path: String) {
-        directoryWorker.execute {
-            val result = directories.list(path)
-            handler.post {
-                if (!closed && loaded && entry?.path == directories.original(path)) {
-                    listing = result
-                    changed()
+        synchronized(stateLock) {
+            if (closed) return
+            directoryWorker.execute {
+                try {
+                    val result = directories.list(path, directoryCancellation)
+                    handler.post {
+                        if (!closed && loaded && entry?.path == directories.original(path)) {
+                            listing = result
+                            changed()
+                        }
+                    }
+                } catch (e: OperationCanceledException) {
+                    if (!closed) throw e
+                    Log.d("mpv", "Directory scan cancelled on playback exit")
                 }
             }
         }
@@ -277,7 +288,8 @@ internal class PlaybackSession(
     }
 
     fun close() {
-        closed = true
+        synchronized(stateLock) { closed = true }
+        directoryCancellation.cancel()
         directoryWorker.shutdownNow()
         handler.removeCallbacksAndMessages(null)
     }

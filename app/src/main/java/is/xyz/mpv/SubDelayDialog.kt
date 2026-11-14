@@ -15,6 +15,8 @@ internal class SubDelayDialog(
 
     fun buildView(layoutInflater: LayoutInflater): View {
         binding = DialogDecimalBinding.inflate(layoutInflater)
+        binding.assComfort.isVisible = true
+        binding.assComfort.setOnCheckedChangeListener { _, _ -> onChanged?.invoke() }
 
         binding.editText.isVisible = false
         binding.editText2.isVisible = false
@@ -101,6 +103,10 @@ internal class SubDelayDialog(
             }
             onChanged?.invoke()
         }
+
+    var assComfort: Boolean
+        get() = binding.assComfort.isChecked
+        set(value) { binding.assComfort.isChecked = value }
 
     companion object {
         private const val STEP = 0.1

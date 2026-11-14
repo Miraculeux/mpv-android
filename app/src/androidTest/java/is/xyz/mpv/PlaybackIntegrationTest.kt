@@ -1,9 +1,12 @@
 package `is`.xyz.mpv
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.content.ContentValues
 import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.app.ActivityManager
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.pm.ActivityInfo
@@ -11,6 +14,11 @@ import android.content.pm.FeatureInfo
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.os.Environment
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.provider.Settings
 import android.preference.PreferenceManager
 import android.provider.MediaStore
@@ -32,6 +40,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(AndroidJUnit4::class)
@@ -153,13 +162,265 @@ class PlaybackIntegrationTest {
     }
 
     @Test fun explicitMpvConfigurationCanDisableSubtitles() {
-        File(context.filesDir, "mpv.conf").writeText("sid=no\nalang=zho\nslang=eng\n")
+        File(context.filesDir, "mpv.conf").writeText(
+            "sid=no\nalang=zho\nslang=eng\nsub-color='#AABBCC'\nsecondary-sub-ass-override=strip\n")
         try {
             open()
             assertEquals(1, MPVLib.getPropertyInt("aid"))
             assertEquals("no", MPVLib.getPropertyString("sid"))
+            assertEquals(Color.rgb(170, 187, 204),
+                Color.parseColor(MPVLib.getPropertyString("sub-color")!!))
+            assertEquals("strip", MPVLib.getPropertyString("secondary-sub-ass-override"))
         } finally {
             File(context.filesDir, "mpv.conf").delete()
+        }
+    }
+
+    private fun subtitlePixels(name: String): IntArray {
+        val file = File(directory, "$name.png")
+        MPVLib.command(arrayOf("screenshot-to-file", file.path, "subtitles"))
+        await(description = { "rendered subtitle screenshot $name" }) { file.length() > 0 }
+        val bitmap = BitmapFactory.decodeFile(file.path) ?: error("Cannot decode subtitle screenshot")
+        return IntArray(bitmap.width * bitmap.height).also {
+            bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            bitmap.recycle()
+        }
+    }
+
+    @Test fun plainSubtitlesRenderDarkerOnBothTracksWithoutChangingTheVideo() {
+        open()
+        seek(5.0)
+        MPVLib.setPropertyString("osd-level", "0")
+        for (secondary in listOf(false, true)) {
+            MPVLib.setPropertyString("sid", if (secondary) "no" else "4")
+            MPVLib.setPropertyString("secondary-sid", if (secondary) "4" else "no")
+            SystemClock.sleep(300)
+            val defaultPeak = subtitlePixels("default-$secondary").maxOf { Color.red(it) }
+            MPVLib.setPropertyString("sub-color", "#FFFFFF")
+            // Paused subtitle changes are redrawn asynchronously by the video output.
+            SystemClock.sleep(300)
+            val white = subtitlePixels("white-$secondary")
+            MPVLib.setPropertyString("sub-color", "#CCCCCC")
+            SystemClock.sleep(300)
+            val gray = subtitlePixels("gray-$secondary")
+            val whitePeak = white.maxOf { Color.red(it) }
+            val grayPeak = gray.maxOf { Color.red(it) }
+            assertTrue("No rendered white subtitles: $whitePeak", whitePeak >= 150)
+            assertTrue("Text not dimmed: white=$whitePeak gray=$grayPeak",
+                grayPeak > 50 && grayPeak <= whitePeak * 0.85 && whitePeak - grayPeak >= 20)
+            assertEquals("Default subtitle style differs from the intended gray", grayPeak, defaultPeak)
+            assertTrue(gray.count { Color.red(it) > 40 } > 20)
+            assertEquals("Video changed outside subtitles", white.first(), gray.first())
+        }
+    }
+
+    @Test fun authoredAssColorsArePreservedForPrimaryAndSecondarySubtitles() {
+        open()
+        seek(5.0)
+        MPVLib.setPropertyString("osd-level", "0")
+        val ass = File(directory, "authored.ass")
+        ass.writeText("""
+            [Script Info]
+            ScriptType: v4.00+
+            PlayResX: 640
+            PlayResY: 360
+            [V4+ Styles]
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+            Style: Default,sans-serif,36,&H0000FF00,&H0000FF00,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:00.00,0:00:30.00,Default,,0,0,0,,Authored green subtitle
+        """.trimIndent())
+        MPVLib.command(arrayOf("sub-add", ass.path, "select"))
+        await { MPVLib.getPropertyInt("track-list/count") == 8 }
+        val sid = MPVLib.getPropertyInt("sid")!!
+        for (secondary in listOf(false, true)) {
+            MPVLib.setPropertyString("secondary-sid", "no")
+            MPVLib.setPropertyString("sid", if (secondary) "no" else sid.toString())
+            MPVLib.setPropertyString("secondary-sid", if (secondary) sid.toString() else "no")
+            SystemClock.sleep(300)
+            val pixels = subtitlePixels("ass-$secondary")
+            assertTrue("ASS green replaced on secondary=$secondary",
+                pixels.count { Color.green(it) > 100 && Color.green(it) > Color.red(it) * 2 &&
+                    Color.green(it) > Color.blue(it) * 2 } > 20)
+        }
+        val automation = instrumentation.uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
+        fun checkbox() = automation.rootInActiveWindow
+            ?.findAccessibilityNodeInfosByViewId("${context.packageName}:id/assComfort")
+            ?.singleOrNull()
+        fun openStyle() {
+            focusToolbarButton(R.id.subDelayBtn)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await(description = { "ASS comfort checkbox" }) { checkbox()?.isVisibleToUser == true }
+        }
+        openStyle()
+        assertFalse(checkbox()!!.isChecked)
+        assertTrue(checkbox()!!.performAction(
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS))
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        await { MPVLib.getPropertyString("secondary-sub-ass-override") == "force" }
+        for (secondary in listOf(false, true)) {
+            MPVLib.setPropertyString("secondary-sid", "no")
+            MPVLib.setPropertyString("sid", if (secondary) "no" else sid.toString())
+            MPVLib.setPropertyString("secondary-sid", if (secondary) sid.toString() else "no")
+            SystemClock.sleep(300)
+            val pixels = subtitlePixels("ass-soft-$secondary")
+            assertTrue("ASS color not softened on secondary=$secondary",
+                pixels.none { Color.green(it) > 100 && Color.green(it) > Color.red(it) * 2 })
+            assertTrue("Soft ASS text disappeared: secondary=$secondary, " +
+                "red=${pixels.maxOf { Color.red(it) }}, green=${pixels.maxOf { Color.green(it) }}, " +
+                "sid=${MPVLib.getPropertyString("sid")}, secondary-sid=${MPVLib.getPropertyString("secondary-sid")}",
+                pixels.count { Color.red(it) > 50 && Color.red(it) in
+                    (Color.green(it) - 2)..(Color.green(it) + 2) } > 20)
+        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await { MPVLib.getPropertyString("sub-ass-override") == "scale" &&
+            MPVLib.getPropertyString("secondary-sub-ass-override") == "scale" }
+        assertFalse(PreferenceManager.getDefaultSharedPreferences(context)
+            .getBoolean("subtitle_ass_comfort", false))
+        openStyle()
+        assertFalse(checkbox()!!.isChecked)
+        assertTrue(checkbox()!!.performAction(
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        val ok = automation.rootInActiveWindow.findAccessibilityNodeInfosByText(
+            context.getString(R.string.dialog_ok)).first()
+        assertTrue(ok.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        await { PreferenceManager.getDefaultSharedPreferences(context)
+            .getBoolean("subtitle_ass_comfort", false) }
+        close()
+        open()
+        assertEquals("force", MPVLib.getPropertyString("sub-ass-override"))
+        assertEquals("force", MPVLib.getPropertyString("secondary-sub-ass-override"))
+        openStyle()
+        assertTrue(checkbox()!!.isChecked)
+        assertTrue(checkbox()!!.performAction(
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        await { MPVLib.getPropertyString("sub-ass-override") == "scale" &&
+            MPVLib.getPropertyString("secondary-sub-ass-override") == "scale" }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await { MPVLib.getPropertyString("sub-ass-override") == "force" }
+    }
+
+    private fun openMediaFiles(): List<String> =
+        requireNotNull(File("/proc/self/fd").listFiles()).mapNotNull { fd ->
+            try {
+                Os.readlink(fd.path).takeIf { it.startsWith('/') &&
+                    File(it).canonicalPath.startsWith(directory.canonicalPath + "/") }
+            } catch (e: ErrnoException) {
+                if (e.errno != OsConstants.ENOENT) throw e
+                null
+            }
+        }
+
+    @Suppress("DEPRECATION")
+    private fun backgroundServiceRunning(): Boolean =
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+            .getRunningServices(Int.MAX_VALUE).any {
+                it.service.className == BackgroundPlaybackService::class.java.name
+            }
+
+    @Test fun backExitClosesMediaDescriptorsNativeThreadAndBackgroundService() {
+        for (background in listOf("never", "always")) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putString("background_play", background).commit()
+            open()
+            seek(2.0)
+            assertTrue("Playback has no open media descriptor", openMediaFiles().isNotEmpty())
+            if (background == "always") {
+                MPVLib.setPropertyBoolean("pause", false)
+                scenario!!.moveToState(Lifecycle.State.CREATED)
+                await(description = { "background service running" }) { backgroundServiceRunning() }
+                assertTrue(openMediaFiles().isNotEmpty())
+                scenario!!.moveToState(Lifecycle.State.RESUMED)
+            }
+            focusToolbarButton(R.id.playBtn)
+            var activity: MPVActivity? = null
+            scenario!!.onActivity { activity = it }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            await { scenario!!.state == Lifecycle.State.DESTROYED }
+            await(description = { "closed media files: ${openMediaFiles()}" }) {
+                openMediaFiles().isEmpty() && !backgroundServiceRunning()
+            }
+            assertNull(BackgroundPlaybackService.mediaToken)
+            assertNull(BackgroundPlaybackService.thumbnail)
+            assertNull(BackgroundPlaybackService.thumbnailChanged)
+            assertNull(BackgroundPlaybackService.navigate)
+            assertFalse(BackgroundPlaybackService.canNavigate)
+            assertEquals(0, activity!!.window.attributes.flags and
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val threads = requireNotNull(File("/proc/self/task").listFiles()).mapNotNull {
+                try {
+                    File(it, "comm").readText().trim()
+                } catch (_: FileNotFoundException) {
+                    null // A thread can terminate while enumerating /proc.
+                }
+            }
+            assertFalse("Native event thread survived exit: $threads", threads.contains("event_thread"))
+            close()
+        }
+    }
+
+    @Test fun cancelledDirectoryScanDoesNotTouchStorage() {
+        val cancelled = CancellationSignal().apply { cancel() }
+        assertThrows(OperationCanceledException::class.java) {
+            MediaDirectory(context).list(File(directory, "B.mkv").path, cancelled)
+        }
+    }
+
+    @Test fun filePickerReleasesDirectoryWatchWhileStoppedAndAfterBack() {
+        assumeTrue("Grant all-files access before starting instrumentation",
+            Environment.isExternalStorageManager())
+        val watchDirectory = File(requireNotNull(context.getExternalFilesDir(null)),
+            "watch-${SystemClock.elapsedRealtime()}")
+        assertTrue(watchDirectory.mkdir())
+        val inode = Os.stat(watchDirectory.path).st_ino.toString(16)
+        fun watches(): Int = requireNotNull(File("/proc/self/fd").listFiles()).sumOf { fd ->
+            try {
+                if (Os.readlink(fd.path) == "anon_inode:inotify")
+                    File("/proc/self/fdinfo", fd.name).readLines().count {
+                        it.startsWith("inotify ") && it.split(' ').contains("ino:$inode")
+                    }
+                else 0
+            } catch (e: ErrnoException) {
+                if (e.errno != OsConstants.ENOENT) throw e
+                0
+            } catch (_: FileNotFoundException) {
+                0 // The system can close unrelated descriptors during enumeration.
+            }
+        }
+        assertEquals(0, watches())
+        val intent = Intent(context, FilePickerActivity::class.java)
+            .putExtra("skip", FilePickerActivity.FILE_PICKER)
+            .putExtra("default_path", watchDirectory.path)
+        try {
+            ActivityScenario.launch<FilePickerActivity>(intent).use { picker ->
+                repeat(3) {
+                    await(description = { "one active directory watch: ${watches()}" }) { watches() == 1 }
+                    picker.moveToState(Lifecycle.State.CREATED)
+                    await(description = { "no stopped directory watches: ${watches()}" }) { watches() == 0 }
+                    picker.moveToState(Lifecycle.State.RESUMED)
+                }
+                await { watches() == 1 }
+                await {
+                    var focused = false
+                    picker.onActivity { focused = it.window.decorView.hasWindowFocus() }
+                    focused
+                }
+                picker.onActivity {
+                    val fragment = it.supportFragmentManager.findFragmentById(R.id.fragment_container_view)
+                        as MPVFilePickerFragment
+                    fragment.root = watchDirectory
+                }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                await { picker.state == Lifecycle.State.DESTROYED }
+                await { watches() == 0 }
+            }
+        } finally {
+            assertTrue(watchDirectory.delete())
         }
     }
 

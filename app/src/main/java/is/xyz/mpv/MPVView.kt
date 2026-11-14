@@ -22,6 +22,16 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         // apply phone-optimized defaults
         MPVLib.setOptionString("profile", "fast")
 
+        MPVLib.setOptionString("sub-color", "#CCCCCC")
+        MPVLib.setOptionString("sub-border-color", "#000000")
+        MPVLib.setOptionString("sub-border-size", "1.65")
+        MPVLib.setOptionString("sub-shadow-offset", "0")
+        // Secondary subtitles otherwise strip ASS styles by default.
+        val assOverride = if (sharedPreferences.getBoolean("subtitle_ass_comfort", false))
+            "force" else "scale"
+        MPVLib.setOptionString("sub-ass-override", assOverride)
+        MPVLib.setOptionString("secondary-sub-ass-override", assOverride)
+
         // vo
         setVo(if (sharedPreferences.getBoolean("gpu_next", false))
             "gpu-next"

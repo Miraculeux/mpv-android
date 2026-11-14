@@ -149,8 +149,10 @@ class BackgroundPlaybackService : Service(), MPVLib.EventObserver {
 
         val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(NOTIFICATION_ID)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
 
         Log.v(TAG, "BackgroundPlaybackService: destroyed")
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent): IBinder? { return null }

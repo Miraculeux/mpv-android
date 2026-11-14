@@ -70,6 +70,7 @@
     <string name="sub_delay">字幕延迟</string>
     <string name="sub_font_size">字幕字号</string>
     <string name="sub_settings_unavailable">无法读取字幕设置</string>
+    <string name="sub_ass_comfort">ASS 特效字幕也使用柔和显示（可能改变原有样式）</string>
     <string name="sub_delay_seconds">%1$+.2f 秒</string>
     <string name="sub_delay_minus">-0.1 秒</string>
     <string name="sub_delay_plus">+0.1 秒</string>

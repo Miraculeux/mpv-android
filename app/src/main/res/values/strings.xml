@@ -74,6 +74,7 @@
     <string name="sub_font_size">Subtitle font size</string>
     <string name="sub_font_percentage" translatable="false">%1$d%%</string>
     <string name="sub_settings_unavailable">Unable to read subtitle settings</string>
+    <string name="sub_ass_comfort">Apply soft styling to ASS subtitles (may change original styles)</string>
     <string name="sub_delay_seconds">%1$+.2f s</string>
     <string name="sub_delay_minus">-0.1 s</string>
     <string name="sub_delay_plus">+0.1 s</string>

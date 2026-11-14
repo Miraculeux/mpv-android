@@ -47,6 +47,8 @@ and must not be committed.
   preview immediately while playback continues; already-paused playback stays paused.
   The non-dimming panel sits at the top-right to leave the bottom subtitles visible.
   OK keeps changes; Cancel or Back restores the original values. Changes affect the current player session.
+  An optional checkbox also applies soft styling to ASS subtitles on both tracks. It previews live,
+  may override authored styles, and is remembered across sessions only on OK; Cancel/Back rolls it back.
   The button is disabled when both subtitles are Off.
   Subtitle browsing ignores the video-only file filter without changing its saved preference.
   It skips the file/URL choice screen and uses the built-in browser, not a system document picker.
@@ -73,6 +75,23 @@ and must not be committed.
 
 ## Local playback customizations
 
+* Unstyled text subtitles use opaque light gray (`#CCCCCC`) instead of pure white, with a black
+  1.65-scaled-pixel outline and no shadow, to reduce glare while retaining contrast. The shared
+  text style applies to both primary and secondary subtitles. ASS subtitles retain their authored
+  colors, outlines and effects on either track; the existing size adjustment remains available.
+  Explicit `mpv.conf` styling takes precedence. Bitmap subtitles (PGS/VobSub), video brightness,
+  HDR mapping and TV local dimming are unchanged. This reduces text brightness, not a measured
+  HDR luminance limit, and cannot eliminate local-dimming halos.
+* Back exits playback even when background playback is enabled: the video surface is detached
+  before native destruction even if Android has not delivered its surface callback,
+  the native player is destroyed,
+  media files are closed, the directory scan is cancelled, the media session/audio focus are released,
+  and the foreground service and pending UI/service callbacks are stopped. File-browser directory
+  watches stop whenever the browser is not visible and restart on return without accumulating.
+  Home/background playback is separate and still follows the saved background-play preference.
+  A cached Android app process or persisted storage permission is not an open media file.
+  These cleanup checks do not prove USB hard-drive standby: USB power, TV media scanning and the
+  enclosure's sleep policy must be checked on the actual TV; the app does not unmount or power off disks.
 * New installs prefer English audio, then Chinese. Embedded subtitles are ranked as Simplified
   Chinese, Traditional Chinese, unspecified Chinese, then English, using both language tags and
   track titles. Full subtitles win over forced-only tracks within the same rank. Existing language
@@ -115,7 +134,7 @@ and three chapters. They select software decoding to avoid emulator hardware-cod
 To regenerate the fixture, run `sh app/src/androidTest/generate-fixture.sh` with FFmpeg on `PATH`
 or provide its executable through `FFMPEG`.
 
-The TV changes are validated with 7 JVM tests and 23 integration tests on an Android TV/API 34 image.
+The TV changes are validated with 7 JVM tests and 33 integration tests on an Android TV/API 34 image.
 The minimum SDK is checked in the packaged app. Earlier API-28 test results apply only to previous
 builds, not this Android TV 12+ package.
 The direct-filesystem subtitle-toolbar test runs with all-files access.
@@ -133,6 +152,11 @@ Run the public-folder subtitle test with all-files access enabled, and the permi
 tests with it disabled. Set the state before instrumentation using
 `adb shell appops set --uid is.xyz.mpv MANAGE_EXTERNAL_STORAGE allow` or `default`.
 Android restarts the app when this permission changes, so do not change it during an instrumentation run.
+The directory-watch lifecycle test also needs all-files access. It checks kernel inotify watches
+across repeated stop/resume cycles and Back exit. Playback-exit tests check that actual media file
+descriptors and the native event thread disappear, the background service stops even after background
+playback, and media-session references and the keep-screen-on flag are cleared. ASS rendering tests
+verify both authored colors and opt-in gray styling, live preview, cancellation and saved choice.
 Emulator tests do not establish hardware-decoder, HDR or passthrough compatibility on a physical TV.
 
 The previous universal builds reused native libraries from the official `2026-09-17` release after verifying

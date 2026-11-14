@@ -14,6 +14,7 @@ import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.FileObserver;
+import android.os.OperationCanceledException;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -221,6 +222,7 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
 
             @Override
             public List<File> loadInBackground() {
+                throwIfCancelled();
                 File[] listFiles = mCurrentPath.listFiles();
                 if (listFiles == null) {
                     Log.e(TAG, "FilePickerFragment: IO error while listing files in " + mCurrentPath.toString());
@@ -229,6 +231,7 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
 
                 ArrayList<File> files = new ArrayList<>(listFiles.length);
                 for (File f : listFiles) {
+                    throwIfCancelled();
                     if (f.isHidden() && !areHiddenItemsShown())
                         continue;
                     if (filterPredicate != null && !filterPredicate.accept(f))
@@ -236,9 +239,17 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
                     files.add(f);
                 }
 
-                Collections.sort(files, (lhs, rhs) -> compareFiles(lhs, rhs));
+                Collections.sort(files, (lhs, rhs) -> {
+                    throwIfCancelled();
+                    return compareFiles(lhs, rhs);
+                });
 
                 return files;
+            }
+
+            private void throwIfCancelled() {
+                if (isLoadInBackgroundCanceled())
+                    throw new OperationCanceledException();
             }
 
             /**
@@ -247,6 +258,7 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
             @Override
             protected void onStartLoading() {
                 super.onStartLoading();
+                stopWatching();
 
                 // handle if directory does not exist. Fall back to root.
                 if (mCurrentPath == null || !mCurrentPath.isDirectory()) {
@@ -272,17 +284,28 @@ public class FilePickerFragment extends AbstractFilePickerFragment<File> {
             }
 
             /**
+             * Stop disk monitoring while the picker is not visible.
+             */
+            @Override
+            protected void onStopLoading() {
+                cancelLoad();
+                stopWatching();
+            }
+
+            private void stopWatching() {
+                if (fileObserver != null) {
+                    fileObserver.stopWatching();
+                    fileObserver = null;
+                }
+            }
+
+            /**
              * Handles a request to completely reset the Loader.
              */
             @Override
             protected void onReset() {
                 super.onReset();
-
-                // Stop watching
-                if (fileObserver != null) {
-                    fileObserver.stopWatching();
-                    fileObserver = null;
-                }
+                onStopLoading();
             }
         };
     }

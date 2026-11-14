@@ -318,7 +318,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         // Suppress any further callbacks
         activityIsForeground = false
         fadeHandler.removeCallbacksAndMessages(null)
+        eventUiHandler.removeCallbacksAndMessages(null)
+        stopServiceHandler.removeCallbacksAndMessages(null)
         binding.controls.animate().cancel()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (becomingNoisyReceiverRegistered) {
             unregisterReceiver(becomingNoisyReceiver)
@@ -328,6 +331,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         with (BackgroundPlaybackService) {
             mediaToken = null
             thumbnailChanged = null
+            thumbnail = null
         }
         mediaSession?.let {
             it.isActive = false
@@ -1250,7 +1254,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         val delay2 = if (hasSecondary) player.secondarySubDelay else null
         val fontScale1 = MPVLib.getPropertyDouble("sub-scale")
         val fontScale2 = if (hasSecondary) MPVLib.getPropertyDouble("secondary-sub-scale") else null
+        val assOverride = MPVLib.getPropertyString("sub-ass-override")
+        val secondaryAssOverride = MPVLib.getPropertyString("secondary-sub-ass-override")
         if (delay1 == null || fontScale1 == null ||
+            assOverride == null || secondaryAssOverride == null ||
             (hasSecondary && (delay2 == null || fontScale2 == null))) {
             Log.e(TAG, "Unable to read subtitle settings")
             showToast(getString(R.string.sub_settings_unavailable))
@@ -1258,12 +1265,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
         val restore = pauseForDialog(keepPlaying = true)
         val picker = SubDelayDialog(-600.0, 600.0)
+        val originalAssComfort = assOverride == "force" && secondaryAssOverride == "force"
         var confirmed = false
         val dialog = with(AlertDialog.Builder(this)) {
             setTitle(R.string.sub_delay)
             setView(picker.buildView(LayoutInflater.from(context)))
             setPositiveButton(R.string.dialog_ok) { _, _ ->
                 confirmed = true
+                getDefaultSharedPreferences(applicationContext).edit()
+                    .putBoolean("subtitle_ass_comfort", picker.assComfort).apply()
             }
             setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
             setOnDismissListener {
@@ -1273,6 +1283,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
                     delay2?.let { player.secondarySubDelay = it }
                     MPVLib.setPropertyDouble("sub-scale", fontScale1)
                     fontScale2?.let { MPVLib.setPropertyDouble("secondary-sub-scale", it) }
+                    MPVLib.setPropertyString("sub-ass-override", assOverride)
+                    MPVLib.setPropertyString("secondary-sub-ass-override", secondaryAssOverride)
                 }
                 restore()
             }
@@ -1282,11 +1294,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         picker.delay2 = delay2
         picker.fontScale1 = fontScale1
         picker.fontScale2 = fontScale2
+        picker.assComfort = originalAssComfort
         picker.onChanged = {
             player.subDelay = picker.delay1
             picker.delay2?.let { player.secondarySubDelay = it }
             MPVLib.setPropertyDouble("sub-scale", picker.fontScale1)
             picker.fontScale2?.let { MPVLib.setPropertyDouble("secondary-sub-scale", it) }
+            MPVLib.setPropertyString("sub-ass-override",
+                if (picker.assComfort == originalAssComfort) assOverride
+                else if (picker.assComfort) "force" else "scale")
+            MPVLib.setPropertyString("secondary-sub-ass-override",
+                if (picker.assComfort == originalAssComfort) secondaryAssOverride
+                else if (picker.assComfort) "force" else "scale")
         }
         dialog.show()
         dialog.window?.apply {
