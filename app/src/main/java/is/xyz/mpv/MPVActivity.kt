@@ -4,20 +4,14 @@ import `is`.xyz.mpv.databinding.PlayerBinding
 import `is`.xyz.mpv.MPVLib.MpvEvent
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.annotation.SuppressLint
 import android.app.ForegroundServiceStartNotAllowedException
 import androidx.appcompat.app.AlertDialog
-import android.app.PictureInPictureParams
-import android.app.RemoteAction
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.drawable.Icon
 import android.util.Log
 import android.media.AudioManager
 import android.net.Uri
@@ -25,8 +19,6 @@ import android.os.*
 import android.preference.PreferenceManager.getDefaultSharedPreferences
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import android.util.DisplayMetrics
-import android.util.Rational
 import androidx.core.content.ContextCompat
 import android.view.*
 import android.view.ViewGroup.MarginLayoutParams
@@ -34,10 +26,8 @@ import android.widget.Button
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.addCallback
-import androidx.annotation.DrawableRes
 import androidx.annotation.IdRes
 import androidx.annotation.LayoutRes
-import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
@@ -57,18 +47,13 @@ import kotlin.math.roundToInt
 typealias ActivityResultCallback = (Int, Intent?) -> Unit
 typealias StateRestoreCallback = () -> Unit
 
-class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObserver {
+class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     // for calls to eventUi() and eventPropertyUi()
     private val eventUiHandler = Handler(Looper.getMainLooper())
-    // for use with fadeRunnable1..3
+    // for controls and seek feedback
     private val fadeHandler = Handler(Looper.getMainLooper())
     // for use with stopServiceRunnable
     private val stopServiceHandler = Handler(Looper.getMainLooper())
-
-    /**
-     * DO NOT USE THIS
-     */
-    private var activityIsStopped = false
 
     private var activityIsForeground = true
     private var didResumeBackgroundPlayback = false
@@ -84,7 +69,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var mediaSession: MediaSessionCompat? = null
 
     private lateinit var binding: PlayerBinding
-    private lateinit var gestures: TouchGestures
+    private lateinit var playbackSession: PlaybackSession
+    private var playerInitialized = false
 
     // convenience alias
     private val player get() = binding.player
@@ -132,21 +118,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
 
         override fun run() {
+            if (controlsShouldBeVisible())
+                return
             binding.topControls.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION)
             binding.controls.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION).setListener(listener)
-        }
-    }
-
-    // Fade out unlock button
-    private val fadeRunnable2 = object : Runnable {
-        private val listener = object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                binding.unlockBtn.visibility = View.GONE
-            }
-        }
-
-        override fun run() {
-            binding.unlockBtn.animate().alpha(0f).setDuration(CONTROLS_FADE_DURATION).setListener(listener)
         }
     }
 
@@ -172,23 +147,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private var shouldSavePosition = false
 
-    private var autoRotationMode = ""
-
     private var controlsAtBottom = true
     private var showMediaTitle = false
     private var useTimeRemaining = false
-
-    private var rememberBrightness = false
-    private var lastScreenBrightness = -1
 
     private var ignoreAudioFocus = false
     private var playlistExitWarning = true
     private var newIntentReplace = false
 
-    private var smoothSeekGesture = false
     /* * */
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun initListeners() {
         with (binding) {
             prevBtn.setOnClickListener { playlistPrev() }
@@ -198,10 +166,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             playBtn.setOnClickListener { player.cyclePause() }
             cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
-            topLockBtn.setOnClickListener { lockUI() }
-            topPiPBtn.setOnClickListener { goIntoPiP() }
             topMenuBtn.setOnClickListener { openTopMenu() }
-            unlockBtn.setOnClickListener { unlockUI() }
             playbackDurationTxt.setOnClickListener {
                 useTimeRemaining = !useTimeRemaining
                 updatePlaybackPos(psc.positionSec)
@@ -216,10 +181,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             cycleDecoderBtn.setOnLongClickListener { pickDecoder(); true }
 
             playbackSeekbar.setOnSeekBarChangeListener(seekBarChangeListener)
-        }
-
-        player.setOnTouchListener { _, e ->
-            if (lockedUI) false else gestures.onTouchEvent(e)
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.outside) { v, windowInsets ->
@@ -241,9 +202,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             onBackPressedImpl()
         }
 
-        addOnPictureInPictureModeChangedListener { info ->
-            onPiPModeChangedImpl(info.isInPictureInPictureMode)
-        }
     }
 
     private var playbackHasStarted = false
@@ -260,14 +218,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         binding = PlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        playbackSession = PlaybackSession(this, {
+            if (playerInitialized) {
+                updatePlaylistButtons()
+                updateMediaSession()
+            }
+        }, { showToast(getString(it)) })
 
         // Init controls to be hidden and view fullscreen
         hideControls()
 
         // Initialize listeners for the player view
         initListeners()
-
-        gestures = TouchGestures(this)
 
         // set up initial UI state
         readSettings()
@@ -279,21 +241,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
-            binding.topPiPBtn.visibility = View.GONE
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN))
-            binding.topLockBtn.visibility = View.GONE
-
         if (showMediaTitle)
             binding.controlsTitleGroup.visibility = View.VISIBLE
-
-        updateOrientation(true)
 
         // Parse the intent
         val filepath = parsePathFromIntent(intent)
         if (intent.action == Intent.ACTION_VIEW) {
             parseIntentExtras(intent.extras)
         }
+        playbackSession.hasExplicitSubtitles(intent.hasExtra("subs"))
+        val resumePosition = intent.getDoubleExtra("resume_position", 0.0)
+            .takeIf { it.isFinite() && it > 0 }
 
         if (filepath == null) {
             Log.e(TAG, "No file given, exiting")
@@ -304,7 +262,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
-        player.playFile(filepath)
+        playerInitialized = true
+        playbackSession.initialized()
+        BackgroundPlaybackService.navigate = { next -> runOnUiThread {
+            if (playerInitialized) playbackSession.navigate(next)
+        } }
+        player.playFile(filepath, resumePosition?.let {
+            "start=$it,hr-seek=yes,resume-playback=no"
+        })
 
         mediaSession = initMediaSession()
         updateMediaSession()
@@ -315,7 +280,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             }
         }
 
-        updateScreenBrightness()
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val audioSessionId = audioManager!!.generateAudioSessionId()
@@ -371,8 +335,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // take the background service with us
         stopServiceRunnable.run()
 
+        playbackSession.close()
+        BackgroundPlaybackService.navigate = null
+        BackgroundPlaybackService.canNavigate = false
         player.removeObserver(this)
-        player.destroy()
+        if (playerInitialized) {
+            playerInitialized = false
+            player.destroy()
+        }
         super.onDestroy()
     }
 
@@ -386,6 +356,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (filepath == null) {
             return
         }
+        playbackSession.saveCurrent()
 
         if (!activityIsForeground && didResumeBackgroundPlayback) {
             if (this.newIntentReplace) {
@@ -397,6 +368,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             }
             moveTaskToBack(true)
         } else {
+            onloadCommands.clear()
+            if (intent.action == Intent.ACTION_VIEW) parseIntentExtras(intent.extras)
+            playbackSession.hasExplicitSubtitles(intent.hasExtra("subs"))
             MPVLib.command(arrayOf("loadfile", filepath))
         }
     }
@@ -428,18 +402,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
-    override fun onPause() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            if (isInMultiWindowMode || isInPictureInPictureMode) {
-                Log.v(TAG, "Going into multi-window mode")
-                super.onPause()
-                return
-            }
-        }
-
-        onPauseImpl()
-    }
-
     private fun tryStartForegroundService(intent: Intent): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
@@ -454,11 +416,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         return true
     }
 
-    private fun onPauseImpl() {
+    override fun onPause() {
         val shouldBackground = shouldBackground()
 
         activityIsForeground = false
         eventUiHandler.removeCallbacksAndMessages(null)
+        if (playerInitialized) {
+            playbackSession.saveCurrent()
+        }
         if (isFinishing) {
             savePosition()
             // tell mpv to shut down so that any other property changes or such are ignored,
@@ -492,8 +457,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             prefs.getString(key, resources.getString(defaultRes))!!
         }
 
-        gestures.syncSettings(prefs, resources)
-
         val statsMode = prefs.getString("stats_mode", "") ?: ""
         this.statsFPS = statsMode == "native_fps"
         this.statsLuaMode = if (statsMode.startsWith("lua"))
@@ -503,20 +466,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         this.backgroundPlayMode = getString("background_play", R.string.pref_background_play_default)
         this.noUIPauseMode = getString("no_ui_pause", R.string.pref_no_ui_pause_default)
         this.shouldSavePosition = prefs.getBoolean("save_position", false)
-        if (this.autoRotationMode != "manual") // don't reset
-            this.autoRotationMode = getString("auto_rotation", R.string.pref_auto_rotation_default)
         this.controlsAtBottom = prefs.getBoolean("bottom_controls", true)
-        this.showMediaTitle = prefs.getBoolean("display_media_title", false)
+        this.showMediaTitle = prefs.getBoolean("display_media_title", true)
         this.useTimeRemaining = prefs.getBoolean("use_time_remaining", false)
-        this.rememberBrightness = prefs.getBoolean("remember_brightness", false)
-        this.lastScreenBrightness = if (this.rememberBrightness)
-            prefs.getInt("last_screen_brightness", -1)
-        else
-            -1
         this.ignoreAudioFocus = prefs.getBoolean("ignore_audio_focus", false)
         this.playlistExitWarning = prefs.getBoolean("playlist_exit_warning", true)
         this.newIntentReplace = prefs.getBoolean("new_intent_replace", false)
-        this.smoothSeekGesture = prefs.getBoolean("seek_gesture_smooth", false)
     }
 
     private fun writeSettings() {
@@ -524,22 +479,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         with (prefs.edit()) {
             putBoolean("use_time_remaining", useTimeRemaining)
-            if (rememberBrightness)
-                putInt("last_screen_brightness", lastScreenBrightness)
-            else
-                remove("last_screen_brightness")
             commit()
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        activityIsStopped = false
-    }
-
-    override fun onStop() {
-        super.onStop()
-        activityIsStopped = true
     }
 
     override fun onResume() {
@@ -547,11 +488,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (activityIsForeground) {
             super.onResume()
             return
-        }
-
-        if (lockedUI) { // precaution
-            Log.w(TAG, "resumed with locked UI, unlocking")
-            unlockUI()
         }
 
         // Init controls to be hidden and view fullscreen
@@ -663,17 +599,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     // UI
 
-    /** dpad navigation */
-    private var btnSelected = -1
-
-    private var mightWantToToggleControls = false
-
     /** true if we're actually outputting any audio (includes the mute state, but not pausing) */
     private var isPlayingAudio = false
 
     private var useAudioUI = false
-
-    private var lockedUI = false
 
     private fun pauseForDialog(): StateRestoreCallback {
         val useKeepOpen = when (noUIPauseMode) {
@@ -706,18 +635,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun controlsShouldBeVisible(): Boolean {
-        if (lockedUI)
-            return false
-        return useAudioUI || btnSelected != -1 || userIsOperatingSeekbar
+        return useAudioUI || binding.controls.hasFocus() ||
+            binding.topControls.hasFocus() || userIsOperatingSeekbar
     }
 
     /** Make controls visible, also controls the timeout until they fade. */
     private fun showControls() {
-        if (lockedUI) {
-            Log.w(TAG, "cannot show UI in locked mode")
-            return
-        }
-
         // remove all callbacks that were to be run for fading
         fadeHandler.removeCallbacks(fadeRunnable)
         binding.controls.animate().cancel()
@@ -736,8 +659,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 binding.statsTextView.visibility = View.VISIBLE
             }
 
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.show(WindowInsetsCompat.Type.navigationBars())
         }
 
         // add a new callback to hide the controls once again
@@ -770,8 +691,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
      * @return future visibility state
      */
     private fun toggleControls(): Boolean {
-        if (lockedUI)
-            return false
         if (controlsShouldBeVisible())
             return true
         return if (binding.controls.visibility == View.VISIBLE && !fadeRunnable.hasStarted) {
@@ -783,22 +702,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
-    private fun showUnlockControls() {
-        fadeHandler.removeCallbacks(fadeRunnable2)
-        binding.unlockBtn.animate().setListener(null).cancel()
-
-        binding.unlockBtn.alpha = 1f
-        binding.unlockBtn.visibility = View.VISIBLE
-
-        fadeHandler.postDelayed(fadeRunnable2, CONTROLS_DISPLAY_TIMEOUT)
-    }
-
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
-        if (lockedUI) {
-            showUnlockControls()
-            return super.dispatchKeyEvent(ev)
-        }
-
         // try built-in event handler first, forward all other events to libmpv
         val handled = interceptDpad(ev) ||
                 (ev.action == KeyEvent.ACTION_DOWN && interceptKeyDown(ev)) ||
@@ -810,9 +714,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
-        if (lockedUI)
-            return super.dispatchGenericMotionEvent(ev)
-
         if (ev != null && ev.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
             if (player.onPointerEvent(ev))
                 return true
@@ -823,110 +724,67 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (lockedUI) {
-            if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_DOWN)
-                showUnlockControls()
-            return super.dispatchTouchEvent(ev)
-        }
-
-        if (super.dispatchTouchEvent(ev)) {
-            // reset delay if the event has been handled
-            // ideally we'd want to know if the event was delivered to controls, but we can't
-            if (binding.controls.visibility == View.VISIBLE && !fadeRunnable.hasStarted)
-                showControls()
-            if (ev.action == MotionEvent.ACTION_UP)
-                return true
-        }
-        if (ev.action == MotionEvent.ACTION_DOWN)
-            mightWantToToggleControls = true
-        if (ev.action == MotionEvent.ACTION_UP && mightWantToToggleControls) {
-            toggleControls()
-        }
-        return true
-    }
-
-    /**
-     * Returns views eligible for dpad button navigation
-     */
-    private fun dpadButtons(): Sequence<View> {
-        val groups = arrayOf(binding.controlsButtonGroup, binding.topControls)
-        return sequence {
-            for (g in groups) {
-                for (i in 0 until g.childCount) {
-                    val view = g.getChildAt(i)
-                    if (view.isEnabled && view.isVisible && view.isFocusable)
-                        yield(view)
-                }
-            }
-        }
+    private fun dismissControls() {
+        binding.player.requestFocus()
+        hideControls()
     }
 
     private fun interceptDpad(ev: KeyEvent): Boolean {
-        if (btnSelected == -1) { // UP and DOWN are always grabbed and overridden
-            when (ev.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (ev.action == KeyEvent.ACTION_DOWN) { // activate dpad navigation
-                        btnSelected = 0
-                        updateSelectedDpadButton()
-                        showControls()
+        val directional = ev.keyCode in arrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+        val confirm = ev.keyCode in arrayOf(KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+        if (!directional && !confirm)
+            return false
+
+        if (binding.controls.hasFocus() || binding.topControls.hasFocus()) {
+            showControls()
+            if (confirm) {
+                val focused = currentFocus
+                focused?.isPressed = ev.action == KeyEvent.ACTION_DOWN
+                if (ev.action == KeyEvent.ACTION_UP) {
+                    val held = ev.eventTime - ev.downTime >= ViewConfiguration.getLongPressTimeout()
+                    if (!held || focused?.performLongClick() != true)
+                        focused?.performClick()
+                }
+                return true
+            }
+            if (ev.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                ev.action == KeyEvent.ACTION_DOWN && binding.controlsButtonGroup.hasFocus()) {
+                dismissControls()
+            } else {
+                val handled = super.dispatchKeyEvent(ev)
+                if (!handled && ev.action == KeyEvent.ACTION_DOWN && directional) {
+                    val direction = when (ev.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                        KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                        KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                        else -> View.FOCUS_RIGHT
                     }
-                    return true
+                    currentFocus?.focusSearch(direction)?.requestFocus(direction)
                 }
             }
-            return false
+            return true
         }
 
-        // this runs when dpad navigation is active:
         when (ev.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (ev.action == KeyEvent.ACTION_DOWN) { // deactivate dpad navigation
-                    btnSelected = -1
-                    updateSelectedDpadButton()
-                    hideControlsFade()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (ev.action == KeyEvent.ACTION_DOWN) {
-                    btnSelected = (btnSelected + 1) % dpadButtons().count()
-                    updateSelectedDpadButton()
+                    showControls()
+                    binding.playBtn.requestFocus()
                 }
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (ev.action == KeyEvent.ACTION_DOWN) {
-                    val count = dpadButtons().count()
-                    btnSelected = (count + btnSelected - 1) % count
-                    updateSelectedDpadButton()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
-                if (ev.action == KeyEvent.ACTION_UP) {
-                    val view = dpadButtons().elementAtOrNull(btnSelected)
-                    // 500ms appears to be the standard
-                    if (ev.eventTime - ev.downTime > 500L)
-                        view?.performLongClick()
-                    else
-                        view?.performClick()
+                    val seconds = if (ev.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+                        REMOTE_SEEK_SECONDS else -REMOTE_SEEK_SECONDS
+                    seekFromRemote(seconds)
                 }
                 return true
             }
         }
         return false
-    }
-
-    private fun updateSelectedDpadButton() {
-        val colorFocused = ContextCompat.getColor(this, R.color.tint_btn_bg_focused)
-        val colorNoFocus = ContextCompat.getColor(this, R.color.tint_btn_bg_nofocus)
-
-        dpadButtons().forEachIndexed { i, child ->
-            if (i == btnSelected)
-                child.setBackgroundColor(colorFocused)
-            else
-                child.setBackgroundColor(colorNoFocus)
-        }
     }
 
     private fun interceptKeyDown(event: KeyEvent): Boolean {
@@ -952,6 +810,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             KeyEvent.KEYCODE_INFO -> toggleControls()
             KeyEvent.KEYCODE_MENU -> openTopMenu()
             KeyEvent.KEYCODE_GUIDE -> openTopMenu()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> playlistNext()
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> playlistPrev()
             KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> player.cyclePause()
 
             // (overrides a default binding)
@@ -964,8 +824,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun onBackPressedImpl() {
-        if (lockedUI)
-            return showUnlockControls()
+        if (binding.controls.hasFocus() || binding.topControls.hasFocus() ||
+            (!useAudioUI && binding.controls.isVisible)) {
+            dismissControls()
+            return
+        }
 
         val notYetPlayed = psc.playlistCount - psc.playlistPos - 1
         if (notYetPlayed <= 0 || !playlistExitWarning) {
@@ -990,56 +853,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = windowManager.currentWindowMetrics
-            gestures.setMetrics(wm.bounds.width().toFloat(), wm.bounds.height().toFloat())
-        } else @Suppress("DEPRECATION") {
-            val dm = DisplayMetrics()
-            windowManager.defaultDisplay.getRealMetrics(dm)
-            gestures.setMetrics(dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
-        }
-
         // Adjust control margins
         binding.controls.updateLayoutParams<MarginLayoutParams> {
             bottomMargin = if (!controlsAtBottom) {
                 Utils.convertDp(this@MPVActivity, 60f)
             } else {
-                0
+                Utils.convertDp(this@MPVActivity, 24f)
             }
             leftMargin = if (!controlsAtBottom) {
-                Utils.convertDp(this@MPVActivity, if (isLandscape) 60f else 24f)
+                Utils.convertDp(this@MPVActivity, 60f)
             } else {
-                0
+                Utils.convertDp(this@MPVActivity, 32f)
             }
             rightMargin = leftMargin
         }
     }
 
-    private fun onPiPModeChangedImpl(state: Boolean) {
-        Log.v(TAG, "onPiPModeChanged($state)")
-        if (state) {
-            lockedUI = true
-            hideControls()
-            return
-        }
-
-        unlockUI()
-        // For whatever stupid reason Android provides no good detection for when PiP is exited
-        // so we have to do this shit <https://stackoverflow.com/questions/43174507/#answer-56127742>
-        // If we don't exit the activity here it will stick around and not be retrievable from the
-        // recents screen, or react to onNewIntent().
-        if (activityIsStopped) {
-            // Note: On Android 12 or older there's another bug with this: the result will not
-            // be delivered to the calling activity and is instead instantly returned the next
-            // time, which makes it looks like the file picker is broken.
-            finishWithResult(RESULT_OK, true)
-        }
-    }
-
-    private fun playlistPrev() = MPVLib.command(arrayOf("playlist-prev"))
-    private fun playlistNext() = MPVLib.command(arrayOf("playlist-next"))
+    private fun playlistPrev() = playbackSession.navigate(false)
+    private fun playlistNext() = playbackSession.navigate(true)
 
     private fun showToast(msg: String, cancel: Boolean = false) {
         if (cancel)
@@ -1129,6 +960,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 val path = Utils.findRealPath(pfd.fd)
                 if (path != null) {
                     Log.v(TAG, "Found real file path: $path")
+                    playbackSession.directories.remember(path, uri)
                     return path
                 }
             }
@@ -1327,24 +1159,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
-    private fun goIntoPiP() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N)
-            return
-        updatePiPParams(true)
-        enterPictureInPictureMode()
-    }
-
-    private fun lockUI() {
-        lockedUI = true
-        hideControlsFade()
-    }
-
-    private fun unlockUI() {
-        binding.unlockBtn.visibility = View.GONE
-        lockedUI = false
-        showControls()
-    }
-
     data class MenuItem(@IdRes val idRes: Int, val handler: () -> Boolean)
     private fun genericMenu(
             @LayoutRes layoutRes: Int, buttons: List<MenuItem>, hiddenButtons: Set<Int>,
@@ -1450,12 +1264,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 MenuItem(R.id.chapterNext) {
                     MPVLib.command(arrayOf("add", "chapter", "1")); true
                 },
-                MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false },
-                MenuItem(R.id.orientationBtn) {
-                    autoRotationMode = "manual"
-                    cycleOrientation()
-                    true
-                }
+                MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false }
         )
 
         if (!isPlayingAudio)
@@ -1581,13 +1390,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         genericMenu(R.layout.dialog_advanced_menu, buttons, hiddenButtons, restoreState)
     }
 
-    private fun cycleOrientation() {
-        requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        else
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    }
-
     private var activityResultCallbacks: MutableMap<Int, ActivityResultCallback> = mutableMapOf()
     private fun openFilePickerFor(requestCode: Int, title: String, skip: Int?, callback: ActivityResultCallback) {
         val intent = Intent(this, FilePickerActivity::class.java)
@@ -1596,8 +1398,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         skip?.let { intent.putExtra("skip", it) }
         // start file picker at directory of current file
         val path = MPVLib.getPropertyString("path") ?: ""
-        if (path.startsWith('/'))
+        val directory = playbackSession.listing?.location
+        if (directory != null) {
+            val restrictedSubtitles = requestCode == RCODE_EXTERNAL_SUB &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()
+            directory.configurePicker(intent, directFiles = !restrictedSubtitles)
+        }
+        else if (path.startsWith('/'))
             intent.putExtra("default_path", File(path).parent)
+        else if (requestCode == RCODE_EXTERNAL_SUB)
+            showToast(getString(R.string.directory_unavailable))
 
         activityResultCallbacks[requestCode] = callback
         startActivityForResult(intent, requestCode)
@@ -1617,7 +1427,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         updatePlaybackPos(psc.positionSec)
         updatePlaybackDuration(psc.durationSec)
         updateAudioUI()
-        updateOrientation()
         updateMetadataDisplay()
         updateDecoderButton()
         updateSpeedButton()
@@ -1628,8 +1437,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun updateAudioUI() {
         val audioButtons = arrayOf(R.id.prevBtn, R.id.cycleAudioBtn, R.id.playBtn,
                 R.id.cycleSpeedBtn, R.id.nextBtn)
-        val videoButtons = arrayOf(R.id.cycleAudioBtn, R.id.cycleSubsBtn, R.id.playBtn,
-                R.id.cycleDecoderBtn, R.id.cycleSpeedBtn)
+        val videoButtons = arrayOf(R.id.cycleAudioBtn, R.id.cycleSubsBtn, R.id.prevBtn,
+                R.id.playBtn, R.id.nextBtn, R.id.cycleDecoderBtn, R.id.cycleSpeedBtn)
 
         val shouldUseAudioUI = isPlayingAudioOnly()
         if (shouldUseAudioUI == useAudioUI)
@@ -1637,14 +1446,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         useAudioUI = shouldUseAudioUI
         Log.v(TAG, "Audio UI: $useAudioUI")
 
-        val seekbarGroup = binding.controlsSeekbarGroup
         val buttonGroup = binding.controlsButtonGroup
 
         if (useAudioUI) {
-            // Move prev/next file from seekbar group to buttons group
-            Utils.viewGroupMove(seekbarGroup, R.id.prevBtn, buttonGroup, 0)
-            Utils.viewGroupMove(seekbarGroup, R.id.nextBtn, buttonGroup, -1)
-
             // Change button layout of buttons group
             Utils.viewGroupReorder(buttonGroup, audioButtons)
 
@@ -1655,9 +1459,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
             showControls()
         } else {
-            Utils.viewGroupMove(buttonGroup, R.id.prevBtn, seekbarGroup, 0)
-            Utils.viewGroupMove(buttonGroup, R.id.nextBtn, seekbarGroup, -1)
-
             Utils.viewGroupReorder(buttonGroup, videoButtons)
 
             // Show title only depending on settings
@@ -1674,14 +1475,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         // Visibility might have changed, so update
         updatePlaylistButtons()
-    }
-
-    private fun updateScreenBrightness() {
-        if (lastScreenBrightness == -1)
-            return
-        val lp = window.attributes
-        lp.screenBrightness = lastScreenBrightness / 100f
-        window.attributes = lp
     }
 
     private fun updateMetadataDisplay() {
@@ -1705,6 +1498,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         if (!userIsOperatingSeekbar)
             binding.playbackSeekbar.progress = position * SEEK_BAR_PRECISION
+        updatePlaylistButtons()
 
         // Note: do NOT add other update functions here just because this is called every second.
         // Use property observation instead.
@@ -1714,15 +1508,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun updatePlaybackDuration(duration: Int) {
         if (!useTimeRemaining)
             binding.playbackDurationTxt.text = Utils.prettyTime(duration)
-        if (!userIsOperatingSeekbar)
+        if (!userIsOperatingSeekbar) {
             binding.playbackSeekbar.max = duration * SEEK_BAR_PRECISION
+            binding.playbackSeekbar.keyProgressIncrement = REMOTE_SEEK_SECONDS * SEEK_BAR_PRECISION
+        }
     }
 
     private fun updatePlaybackStatus(paused: Boolean) {
         val r = if (paused) R.drawable.ic_play_arrow_black_24dp else R.drawable.ic_pause_black_24dp
         binding.playBtn.setImageResource(r)
 
-        updatePiPParams()
+        binding.playBtn.contentDescription = getString(if (paused) R.string.btn_play else R.string.btn_pause)
         if (paused) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -1743,98 +1539,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updatePlaylistButtons() {
-        val plCount = psc.playlistCount
-        val plPos = psc.playlistPos
-
-        if (!useAudioUI && plCount == 1) {
-            // use View.GONE so the buttons won't take up any space
-            binding.prevBtn.visibility = View.GONE
-            binding.nextBtn.visibility = View.GONE
-            return
-        }
         binding.prevBtn.visibility = View.VISIBLE
         binding.nextBtn.visibility = View.VISIBLE
 
         val g = ContextCompat.getColor(this, R.color.tint_disabled)
         val w = ContextCompat.getColor(this, R.color.tint_normal)
-        binding.prevBtn.imageTintList = ColorStateList.valueOf(if (plPos == 0) g else w)
-        binding.nextBtn.imageTintList = ColorStateList.valueOf(if (plPos == plCount-1) g else w)
-    }
-
-    private fun updateOrientation(initial: Boolean = false) {
-        // screen orientation is fixed (Android TV)
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT))
-            return
-
-        if (autoRotationMode != "auto") {
-            if (!initial)
-                return // don't reset at runtime
-            requestedOrientation = when (autoRotationMode) {
-                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-        if (initial || player.vid == -1)
-            return
-
-        val ratio = player.getVideoAspect()?.toFloat() ?: 0f
-        if (ratio == 0f || ratio in (1f / ASPECT_RATIO_MIN) .. ASPECT_RATIO_MIN) {
-            // video is square, let Android do what it wants
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            return
-        }
-        requestedOrientation = if (ratio > 1f)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        else
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-    }
-
-    @RequiresApi(26)
-    private fun makeRemoteAction(@DrawableRes icon: Int, @StringRes title: Int, intentAction: String): RemoteAction {
-        val intent = NotificationButtonReceiver.createIntent(this, intentAction)
-        return RemoteAction(Icon.createWithResource(this, icon), getString(title), "", intent)
-    }
-
-    /**
-     * Update Picture-in-picture parameters. Will only run if in PiP mode unless
-     * `force` is set.
-     */
-    private fun updatePiPParams(force: Boolean = false) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
-            return
-        if (!isInPictureInPictureMode && !force)
-            return
-
-        val playPauseAction = if (psc.pause)
-            makeRemoteAction(R.drawable.ic_play_arrow_black_24dp, R.string.btn_play, "PLAY_PAUSE")
-        else
-            makeRemoteAction(R.drawable.ic_pause_black_24dp, R.string.btn_pause, "PLAY_PAUSE")
-        val actions = mutableListOf<RemoteAction>()
-        if (psc.playlistCount > 1) {
-            actions.add(makeRemoteAction(
-                R.drawable.ic_skip_previous_black_24dp, R.string.dialog_prev, "ACTION_PREV"
-            ))
-            actions.add(playPauseAction)
-            actions.add(makeRemoteAction(
-                R.drawable.ic_skip_next_black_24dp, R.string.dialog_next, "ACTION_NEXT"
-            ))
-        } else {
-            actions.add(playPauseAction)
-        }
-
-        val params = with(PictureInPictureParams.Builder()) {
-            val aspect = player.getVideoAspect() ?: 0.0
-            setAspectRatio(Rational(aspect.times(10000).toInt(), 10000))
-            setActions(actions)
-        }
-        try {
-            setPictureInPictureParams(params.build())
-        } catch (e: IllegalArgumentException) {
-            // Android has some limits of what the aspect ratio can be
-            params.setAspectRatio(Rational(1, 1))
-            setPictureInPictureParams(params.build())
-        }
+        val previous = playbackSession.canNavigate(false)
+        val next = playbackSession.canNavigate(true)
+        psc.canSkipPrevious = previous
+        psc.canSkipNext = next
+        BackgroundPlaybackService.canNavigate = previous || next
+        binding.prevBtn.isEnabled = previous
+        binding.nextBtn.isEnabled = next
+        binding.prevBtn.imageTintList = ColorStateList.valueOf(if (previous) w else g)
+        binding.nextBtn.imageTintList = ColorStateList.valueOf(if (next) w else g)
+        binding.prevBtn.contentDescription = getString(if (playbackSession.targetsChapter(false))
+            R.string.previous_chapter else R.string.previous_video)
+        binding.nextBtn.contentDescription = getString(if (playbackSession.targetsChapter(true))
+            R.string.next_chapter else R.string.next_video)
     }
 
     // Media Session handling
@@ -1915,10 +1637,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (!activityIsForeground) return
         when (property) {
             "duration/full" -> updatePlaybackDuration(psc.durationSec)
-            "video-params/aspect", "video-params/rotate" -> {
-                updateOrientation()
-                updatePiPParams()
-            }
         }
     }
 
@@ -1937,6 +1655,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String) {
+        if (property in arrayOf("track-list", "aid", "sid", "secondary-sid")) {
+            playbackSession.refreshTracks()
+            playbackSession.save()
+        }
+        if (property == "chapter-list" || property == "seekable") playbackSession.refreshChapters()
         val metaUpdated = psc.update(property)
         if (metaUpdated)
             updateMediaSession()
@@ -1958,6 +1681,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String, value: Boolean) {
+        if (property == "eof-reached" && value) playbackSession.onEof()
         val metaUpdated = psc.update(property, value)
         if (metaUpdated)
             updateMediaSession()
@@ -1986,6 +1710,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String, value: Double) {
+        if (property == "time-pos/full") playbackSession.onPosition(value)
+        if (property == "duration/full") playbackSession.refreshChapters()
         if (psc.update(property, value))
             updateMediaSession()
 
@@ -2004,6 +1730,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     override fun event(eventId: Int) {
         if (eventId == MpvEvent.MPV_EVENT_END_FILE) {
+            playbackSession.onEndFile()
             psc.eof()
             updateMediaSession()
         }
@@ -2012,6 +1739,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             finishWithResult(if (playbackHasStarted) RESULT_OK else RESULT_CANCELED)
 
         if (eventId == MpvEvent.MPV_EVENT_START_FILE) {
+            playbackSession.onStartFile()
             val cmds = onloadCommands.toTypedArray()
             onloadCommands.clear()
             for (c in cmds)
@@ -2022,126 +1750,36 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
             playbackHasStarted = true
         }
+        if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) playbackSession.onFileLoaded()
 
         if (!activityIsForeground) return
         eventUiHandler.post { eventUi(eventId) }
     }
 
-    // Gesture handler
-
-    private var initialSeek = 0f
-    private var initialBright = 0f
-    private var initialVolume = 0
-    private var maxVolume = 0
-    /** 0 = initial, 1 = paused, 2 = was already paused */
-    private var pausedForSeek = 0
-
-    private fun fadeGestureText() {
+    private fun seekFromRemote(seconds: Int) {
+        val duration = MPVLib.getPropertyDouble("duration")
+        val position = player.timePos
+        if (duration == null || position == null || duration <= 0 ||
+            MPVLib.getPropertyBoolean("seekable") != true) {
+            showToast(getString(R.string.tv_seek_unavailable), true)
+            return
+        }
+        val target = (position + seconds).coerceIn(0.0, duration)
+        MPVLib.command(arrayOf("seek", target.toString(), "absolute+exact"))
+        binding.gestureTextView.text = getString(R.string.ui_seek_distance,
+            Utils.prettyTime(target.roundToInt()), Utils.prettyTime(seconds, true))
         fadeHandler.removeCallbacks(fadeRunnable3)
         binding.gestureTextView.visibility = View.VISIBLE
-
-        fadeHandler.postDelayed(fadeRunnable3, 500L)
-    }
-
-    override fun onPropertyChange(p: PropertyChange, diff: Float) {
-        val gestureTextView = binding.gestureTextView
-        when (p) {
-            /* Drag gestures */
-            PropertyChange.Init -> {
-                mightWantToToggleControls = false
-
-                initialSeek = (psc.position / 1000f)
-                initialBright = Utils.getScreenBrightness(this) ?: 0.5f
-                with (audioManager!!) {
-                    initialVolume = getStreamVolume(STREAM_TYPE)
-                    maxVolume = if (isVolumeFixed)
-                        0
-                    else
-                        getStreamMaxVolume(STREAM_TYPE)
-                }
-                if (!isPlayingAudio)
-                    maxVolume = 0 // disallow volume gesture if no audio
-                pausedForSeek = 0
-
-                fadeHandler.removeCallbacks(fadeRunnable3)
-                gestureTextView.visibility = View.VISIBLE
-                gestureTextView.text = ""
-            }
-            PropertyChange.Seek -> {
-                // disable seeking when duration is unknown
-                val duration = (psc.duration / 1000f)
-                if (duration == 0f || initialSeek < 0)
-                    return
-                if (smoothSeekGesture && pausedForSeek == 0) {
-                    pausedForSeek = if (psc.pause) 2 else 1
-                    if (pausedForSeek == 1)
-                        player.paused = true
-                }
-
-                val newPosExact = (initialSeek + diff).coerceIn(0f, duration)
-                val newPos = newPosExact.roundToInt()
-                val newDiff = (newPosExact - initialSeek).roundToInt()
-                if (smoothSeekGesture) {
-                    player.timePos = newPosExact.toDouble() // (exact seek)
-                } else {
-                    // seek faster than assigning to timePos but less precise
-                    MPVLib.command(arrayOf("seek", "$newPosExact", "absolute+keyframes"))
-                }
-                // Note: don't call updatePlaybackPos() here because mpv will seek a timestamp
-                // actually present in the file, and not the exact one we specified.
-
-                val posText = Utils.prettyTime(newPos)
-                val diffText = Utils.prettyTime(newDiff, true)
-                gestureTextView.text = getString(R.string.ui_seek_distance, posText, diffText)
-            }
-            PropertyChange.Volume -> {
-                if (maxVolume == 0)
-                    return
-                val newVolume = (initialVolume + (diff * maxVolume).toInt()).coerceIn(0, maxVolume)
-                val newVolumePercent = 100 * newVolume / maxVolume
-                audioManager!!.setStreamVolume(STREAM_TYPE, newVolume, 0)
-
-                gestureTextView.text = getString(R.string.ui_volume, newVolumePercent)
-            }
-            PropertyChange.Bright -> {
-                val newBrightPercent = ((initialBright + diff).coerceIn(0f, 1f) * 100).roundToInt()
-                lastScreenBrightness = newBrightPercent
-                updateScreenBrightness()
-
-                gestureTextView.text = getString(R.string.ui_brightness, newBrightPercent)
-            }
-            PropertyChange.Finalize -> {
-                if (pausedForSeek == 1)
-                    player.paused = false
-                gestureTextView.visibility = View.GONE
-            }
-
-            /* Tap gestures */
-            PropertyChange.SeekFixed -> {
-                val seekTime = diff * 10f
-                val newPos = psc.positionSec + seekTime.toInt() // only for display
-                MPVLib.command(arrayOf("seek", seekTime.toString(), "relative"))
-
-                val diffText = Utils.prettyTime(seekTime.toInt(), true)
-                gestureTextView.text = getString(R.string.ui_seek_distance, Utils.prettyTime(newPos), diffText)
-                fadeGestureText()
-            }
-            PropertyChange.PlayPause -> player.cyclePause()
-            PropertyChange.Custom -> {
-                val keycode = 0x10002 + diff.toInt()
-                MPVLib.command(arrayOf("keypress", "0x%x".format(keycode)))
-            }
-        }
+        fadeHandler.postDelayed(fadeRunnable3, 1000L)
     }
 
     companion object {
         private const val TAG = "mpv"
         // how long should controls be displayed on screen (ms)
-        private const val CONTROLS_DISPLAY_TIMEOUT = 1500L
+        private const val CONTROLS_DISPLAY_TIMEOUT = 5000L
         // how long controls fade to disappear (ms)
         private const val CONTROLS_FADE_DURATION = 500L
-        // smallest aspect ratio that is considered non-square
-        private const val ASPECT_RATIO_MIN = 1.2f // covers 5:4 and up
+        private const val REMOTE_SEEK_SECONDS = 10
         // fraction to which audio volume is ducked on loss of audio focus
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         // request codes for invoking other activities

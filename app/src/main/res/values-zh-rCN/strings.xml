@@ -2,6 +2,14 @@
 <!-- This file contains resource definitions for displayed strings, allowing
      them to be changed based on the locale and options. -->
 <resources>
+    <string name="tv_seek">播放进度；左右键快进或后退10秒</string>
+    <string name="tv_seek_unavailable">当前媒体暂时无法跳转播放进度</string>
+    <string name="tv_open_files">打开本地文件</string>
+    <string name="tv_audio_tracks">音轨；长按确认键选择</string>
+    <string name="tv_subtitle_tracks">字幕；长按确认键选择</string>
+    <string name="tv_video_decoder">视频解码器；长按确认键选择</string>
+    <string name="tv_playback_speed">播放速度；长按确认键选择</string>
+    <string name="tv_menu">播放菜单与外挂字幕</string>
     <!-- Simple strings. -->
     <string name="mpv_activity">mpv</string>
     <string name="label_share_intent">在 mpv 中播放</string>
@@ -36,6 +44,16 @@
     <!-- Less simple strings -->
     <string name="title_speed_dialog">播放速度</string>
     <string name="error_no_file">没有指定文件，正在退出</string>
+    <string name="resume_unavailable">无法访问上次播放的视频，请重新打开以授予访问权限。</string>
+    <string name="temporary_access">此文件仅获临时访问权限，重启后可能需要重新选择。</string>
+    <string name="directory_unavailable">无法访问视频目录，请通过文件选择器授予目录访问权限。</string>
+    <string name="navigation_boundary">此方向已无其他视频</string>
+    <string name="previous_chapter">上一章节</string>
+    <string name="next_chapter">下一章节</string>
+    <string name="previous_video">上一个视频</string>
+    <string name="next_video">下一个视频</string>
+    <string name="pref_auto_resume_video_title">启动时续播上次未看完的视频</string>
+    <string name="pref_auto_resume_video_summary">自动打开上次未看完的视频。音轨及主、副字幕选择（含关闭字幕）按文件保存。</string>
     <string name="unsaved_changes">未保存的更改</string>
     <string name="notice_file_appended">文件已附加到播放列表</string>
     <string name="notice_file_play">正在开始播放文件</string>

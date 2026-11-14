@@ -1,7 +1,6 @@
 package `is`.xyz.mpv.preferences
 
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.MenuItem
@@ -131,20 +130,6 @@ class PreferenceActivity : AppCompatActivity(),
     class UIPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.pref_ui, rootKey)
-            val packageManager = requireContext().packageManager
-            if (!packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT))
-                findPreference<Preference>("auto_rotation")?.isEnabled = false
-        }
-    }
-
-    class GesturePreference : PreferenceFragmentCompat() {
-        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            setPreferencesFromResource(R.xml.pref_gestures, rootKey)
-            val packageManager = requireContext().packageManager
-            if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
-                for (i in 0 until preferenceScreen.preferenceCount)
-                    preferenceScreen.getPreference(i).isEnabled = false
-            }
         }
     }
 

@@ -62,7 +62,12 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         )
 
         for ((preferenceName, mpvOption) in opts) {
-            val preference = sharedPreferences.getString(preferenceName, "")
+            val default = when (preferenceName) {
+                "default_audio_language" -> PlaybackRules.AUDIO_LANGUAGES
+                "default_subtitle_language" -> PlaybackRules.SUBTITLE_LANGUAGES
+                else -> ""
+            }
+            val preference = sharedPreferences.getString(preferenceName, default)
             if (!preference.isNullOrBlank())
                 MPVLib.setOptionString(mpvOption, preference)
         }
@@ -174,11 +179,18 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         data class Property(val name: String, val format: Int = MPV_FORMAT_NONE)
         val p = arrayOf(
             Property("time-pos", MPV_FORMAT_INT64),
+            Property("time-pos/full", MPV_FORMAT_DOUBLE),
             Property("duration/full", MPV_FORMAT_DOUBLE),
             Property("pause", MPV_FORMAT_FLAG),
             Property("paused-for-cache", MPV_FORMAT_FLAG),
             Property("speed", MPV_FORMAT_STRING),
             Property("track-list"),
+            Property("aid"),
+            Property("sid"),
+            Property("secondary-sid"),
+            Property("chapter-list"),
+            Property("seekable"),
+            Property("eof-reached", MPV_FORMAT_FLAG),
             Property("video-params/aspect", MPV_FORMAT_DOUBLE),
             Property("video-params/rotate", MPV_FORMAT_DOUBLE),
             Property("playlist-pos", MPV_FORMAT_INT64),

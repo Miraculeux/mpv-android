@@ -5,40 +5,42 @@
     android:layout_height="match_parent"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:padding="32dp">
 
     <ImageView
         android:id="@+id/logo"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="3"
+        android:layout_height="64dp"
+        android:layout_marginBottom="16dp"
         android:contentDescription="@string/mpv_activity"
         app:srcCompat="@drawable/mpv_logo" />
 
-    <!-- FIXME this could look better -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="2"
+        android:layout_height="112dp"
         android:gravity="center"
         android:orientation="horizontal">
 
         <Button
-            android:id="@+id/docBtn"
-            style="@style/Widget.AppCompat.Button.Colored"
+            android:id="@+id/filepickerBtn"
+            style="@style/TvControlButton"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:drawableTop="@drawable/ic_file_open_48dp"
-            android:text="@string/action_open_doc_tree"
+            android:nextFocusRight="@id/urlBtn"
+            android:nextFocusDown="@id/docBtn"
+            android:drawableTop="@drawable/ic_folder_white_48dp"
+            android:text="@string/tv_open_files"
             android:textColor="@android:color/primary_text_dark" />
 
         <Button
             android:id="@+id/urlBtn"
-            style="@style/Widget.AppCompat.Button.Colored"
+            style="@style/TvControlButton"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:nextFocusLeft="@id/filepickerBtn"
+            android:nextFocusDown="@id/settingsBtn"
             android:drawableTop="@drawable/ic_link_48dp"
             android:text="@string/action_open_url"
             android:textColor="@android:color/primary_text_dark" />
@@ -47,27 +49,32 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="2"
+        android:layout_height="112dp"
         android:gravity="center"
         android:orientation="horizontal">
 
         <Button
-            android:id="@+id/filepickerBtn"
-            style="@style/Widget.AppCompat.Button.Colored"
+            android:id="@+id/docBtn"
+            style="@style/TvControlButton"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:drawableTop="@drawable/ic_folder_white_48dp"
-            android:text="@string/file_picker_old"
+            android:nextFocusUp="@id/filepickerBtn"
+            android:nextFocusRight="@id/settingsBtn"
+            android:nextFocusDown="@id/switch1"
+            android:drawableTop="@drawable/ic_file_open_48dp"
+            android:text="@string/action_open_doc_tree"
             android:textColor="@android:color/primary_text_dark" />
 
         <Button
             android:id="@+id/settingsBtn"
-            style="@style/Widget.AppCompat.Button.Colored"
+            style="@style/TvControlButton"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:nextFocusLeft="@id/docBtn"
+            android:nextFocusUp="@id/urlBtn"
+            android:nextFocusDown="@id/switch1"
             android:drawableTop="@drawable/ic_settings_black_48dp"
             android:text="@string/action_settings"
             android:textColor="@android:color/primary_text_dark" />
@@ -79,6 +86,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:padding="16dp"
+        android:minHeight="56dp"
+        android:textSize="18sp"
+        android:nextFocusUp="@id/docBtn"
         android:text="@string/option_remember_choice"
         app:showText="false" />
 

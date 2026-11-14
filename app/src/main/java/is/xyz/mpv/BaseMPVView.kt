@@ -54,13 +54,15 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
 
     protected abstract fun observeProperties()
 
-    private var filePath: String? = null
+    private var pendingFile: Array<String>? = null
 
     /**
      * Set the first file to be played once the player is ready.
+     * Optional loadfile options use mpv's key=value,... syntax.
      */
-    fun playFile(filePath: String) {
-        this.filePath = filePath
+    fun playFile(filePath: String, options: String? = null) {
+        pendingFile = if (options == null) arrayOf("loadfile", filePath)
+            else arrayOf("loadfile", filePath, "replace", "-1", options)
     }
 
     private var voInUse: String = "gpu"
@@ -86,9 +88,10 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
         // This forces mpv to render subs/osd/whatever into our surface even if it would ordinarily not
         MPVLib.setOptionString("force-window", "yes")
 
-        if (filePath != null) {
-            MPVLib.command(arrayOf("loadfile", filePath as String))
-            filePath = null
+        val pending = pendingFile
+        if (pending != null) {
+            MPVLib.command(pending)
+            pendingFile = null
         } else {
             // We disable video output when the context disappears, enable it back
             MPVLib.setPropertyString("vo", voInUse)

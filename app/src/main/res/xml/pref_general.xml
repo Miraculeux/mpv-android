@@ -10,7 +10,7 @@
         android:title="@string/pref_default_file_manager_path_title" />
 
     <EditTextPreference
-        android:defaultValue="eng"
+        android:defaultValue="eng,zho,chi,zh"
         android:key="default_audio_language"
         app:iconSpaceReserved="false"
         app:useSimpleSummaryProvider="true"
@@ -18,7 +18,7 @@
         android:title="@string/pref_default_audio_language_title" />
 
     <EditTextPreference
-        android:defaultValue="eng"
+        android:defaultValue="zh-Hans,zh-Hant,zh,en"
         app:iconSpaceReserved="false"
         android:key="default_subtitle_language"
         app:useSimpleSummaryProvider="true"
@@ -47,6 +47,13 @@
         android:entries="@array/background_play_entries"
         android:entryValues="@array/background_play_values"
         android:title="@string/pref_background_play_title" />
+
+    <SwitchPreferenceCompat
+        android:defaultValue="true"
+        app:iconSpaceReserved="false"
+        android:key="auto_resume_video"
+        android:summary="@string/pref_auto_resume_video_summary"
+        android:title="@string/pref_auto_resume_video_title" />
 
     <SwitchPreferenceCompat
         android:defaultValue="false"

@@ -336,6 +336,8 @@ internal object Utils {
             private set
         var playlistCount = 0
             private set
+        var canSkipPrevious = false
+        var canSkipNext = false
         var speed = 1f
             private set
 
@@ -430,11 +432,10 @@ internal object Utils {
             if (duration > 0)
                 actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
             if (playlistCount > 1) {
-                // we could be very pedantic here but it's probably better to either show both or none
-                actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                        PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE
+                actions = actions or PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE
             }
+            if (canSkipPrevious) actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+            if (canSkipNext) actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_NEXT
             return with (playbackStateBuilder) {
                 setState(stateInt, position, speed)
                 setActions(actions)

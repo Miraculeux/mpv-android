@@ -4,6 +4,14 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
     <string name="mpv_activity">mpv</string>
+    <string name="tv_seek">Playback position; left/right seeks 10 seconds</string>
+    <string name="tv_seek_unavailable">This media cannot seek yet</string>
+    <string name="tv_open_files">Open local files</string>
+    <string name="tv_audio_tracks">Audio tracks; hold OK to choose</string>
+    <string name="tv_subtitle_tracks">Subtitles; hold OK to choose</string>
+    <string name="tv_video_decoder">Video decoder; hold OK to choose</string>
+    <string name="tv_playback_speed">Playback speed; hold OK to choose</string>
+    <string name="tv_menu">Playback menu and external subtitles</string>
     <string name="label_share_intent">Play in mpv</string>
     <string name="title_activity_settings">Settings</string>
     <string name="dialog_ok">OK</string>
@@ -39,6 +47,16 @@
     <!-- Less simple strings -->
     <string name="title_speed_dialog">Playback speed</string>
     <string name="error_no_file">No file given, exiting</string>
+    <string name="resume_unavailable">The last video is no longer accessible. Open it again to grant access.</string>
+    <string name="temporary_access">This provider granted temporary access only. You may need to select the file again after restarting.</string>
+    <string name="directory_unavailable">The video folder is unavailable. Use the file picker to grant folder access.</string>
+    <string name="navigation_boundary">No more videos in this direction</string>
+    <string name="previous_chapter">Previous chapter</string>
+    <string name="next_chapter">Next chapter</string>
+    <string name="previous_video">Previous video</string>
+    <string name="next_video">Next video</string>
+    <string name="pref_auto_resume_video_title">Resume last unfinished video on launch</string>
+    <string name="pref_auto_resume_video_summary">Automatically reopen the last unfinished video. Track choices, including subtitles Off, are remembered per file.</string>
     <string name="unsaved_changes">Unsaved changes</string>
     <string name="notice_file_appended">File(s) appended to playlist</string>
     <string name="notice_file_play">Starting playback of file(s)</string>

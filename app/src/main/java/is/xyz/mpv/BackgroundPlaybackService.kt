@@ -126,7 +126,7 @@ class BackgroundPlaybackService : Service(), MPVLib.EventObserver {
 
         cachedMetadata.readAll()
         paused = MPVLib.getPropertyBoolean("pause") == true
-        shouldShowPrevNext = (MPVLib.getPropertyInt("playlist-count") ?: 0) > 1
+        shouldShowPrevNext = canNavigate || (MPVLib.getPropertyInt("playlist-count") ?: 0) > 1
         thumbnailHandler.postDelayed(thumbnailRunnable, THUMB_DELAY)
 
         // create notification and turn this into a "foreground service"
@@ -197,6 +197,8 @@ class BackgroundPlaybackService : Service(), MPVLib.EventObserver {
         var mediaToken: MediaSessionCompat.Token? = null
         /* Set by MPVActivity; to notify on thumbnail changes */
         var thumbnailChanged: (() -> Unit)? = null
+        var navigate: ((Boolean) -> Unit)? = null
+        @Volatile var canNavigate = false
 
         private const val NOTIFICATION_ID = 12345
         private const val NOTIFICATION_CHANNEL_ID = "background_playback"

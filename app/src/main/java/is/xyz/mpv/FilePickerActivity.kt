@@ -35,8 +35,26 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
 
     private var allowPickingDirectory = false
 
-    private var documentOpener = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+    private var documentOpener = registerForActivityResult(
+        object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(context: android.content.Context, input: Array<String>): Intent {
+                return super.createIntent(context, input).apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        this@FilePickerActivity.intent.getStringExtra("initial_document_uri")?.let {
+                            putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(it))
+                        }
+                    }
+                }
+            }
+        }
+    ) {
         it?.let { uri ->
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Provider did not grant persistent access to $uri", e)
+                Toast.makeText(this, R.string.temporary_access, Toast.LENGTH_LONG).show()
+            }
             finishWithResult(RESULT_OK, uri.toString())
         }
     }

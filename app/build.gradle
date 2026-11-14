@@ -8,11 +8,12 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        minSdkVersion 23
+        minSdkVersion 28
         targetSdk 36
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         versionCode 48
-        versionName "2026-09-17-release"
+        versionName "2026-09-17-tv9"
 
         vectorDrawables.useSupportLibrary = true
 
@@ -29,10 +30,6 @@ android {
     productFlavors {
         "default" {
             isDefault true
-        }
-        allstorage {
-            versionNameSuffix "-allstorage"
-            minSdkVersion 30
         }
     }
 
@@ -89,4 +86,7 @@ dependencies {
     implementation 'androidx.media:media:1.8.0'
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'com.google.android.material:material:1.14.0'
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
 }
