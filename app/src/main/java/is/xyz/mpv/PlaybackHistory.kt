@@ -22,7 +22,11 @@ internal class PlaybackHistory(context: Context) {
         val audio: Int? = null,
         val subtitle: Int? = null,
         val secondarySubtitle: Int? = null,
-        val externalTracks: List<Pair<String, String>> = emptyList()
+        val externalTracks: List<Pair<String, String>> = emptyList(),
+        val subtitleFile: String? = null,
+        val secondarySubtitleFile: String? = null,
+        val subtitleDelay: Double? = null,
+        val secondarySubtitleDelay: Double? = null
     )
 
     fun read(path: String): Entry? {
@@ -38,7 +42,11 @@ internal class PlaybackHistory(context: Context) {
                 (0 until external.length()).map {
                     val track = external.getJSONObject(it)
                     track.getString("type") to track.getString("path")
-                })
+                },
+                if (json.has("subtitle_file")) json.getString("subtitle_file") else null,
+                if (json.has("secondary_subtitle_file")) json.getString("secondary_subtitle_file") else null,
+                if (json.has("subtitle_delay")) json.getDouble("subtitle_delay") else null,
+                if (json.has("secondary_subtitle_delay")) json.getDouble("secondary_subtitle_delay") else null)
         } catch (e: JSONException) {
             Log.e("mpv", "Invalid playback history for $path", e)
             preferences.edit().remove(path).apply()
@@ -55,6 +63,10 @@ internal class PlaybackHistory(context: Context) {
             .put("completed", entry.completed).put("audio", entry.audio)
             .put("subtitle", entry.subtitle).put("secondary", entry.secondarySubtitle)
             .put("external", external)
+            .put("subtitle_file", entry.subtitleFile)
+            .put("secondary_subtitle_file", entry.secondarySubtitleFile)
+            .put("subtitle_delay", entry.subtitleDelay)
+            .put("secondary_subtitle_delay", entry.secondarySubtitleDelay)
         preferences.edit().apply {
             putString(entry.path, json.toString())
             if (rememberLast) putString("last_video", entry.path)

@@ -205,9 +205,10 @@ internal class MediaDirectory(private val context: Context) {
     companion object {
         private fun isTree(uri: Uri): Boolean = uri.pathSegments.firstOrNull() == "tree"
 
-        private val VIDEO_EXTENSIONS = setOf("3g2", "3gp", "asf", "avi", "divx", "f4v",
+        val VIDEO_EXTENSIONS = setOf("3g2", "3gp", "asf", "avi", "divx", "f4v",
             "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogm",
-            "ogv", "rm", "rmvb", "ts", "vob", "webm", "wmv")
+            "ogv", "rm", "rmvb", "ts", "vob", "webm", "wmv", "m2t", "m2v", "mpeg2",
+            "mpeg4", "mpv", "mxf", "nut", "trp", "vro", "h264", "h265", "hevc", "av1")
 
         private fun isVideo(name: String, mime: String): Boolean =
             mime.startsWith("video/") || name.substringAfterLast('.', "")

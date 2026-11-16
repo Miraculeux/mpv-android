@@ -9,8 +9,8 @@ android {
         targetSdk 36
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        versionCode 8058
-        versionName "2026-11-14-x90j-tv12"
+        versionCode 8060
+        versionName "2026-11-16-x90j-tv12"
 
         ndk {
             abiFilters 'armeabi-v7a'

@@ -33,6 +33,8 @@ internal class PlaybackSession(
     private var lastChapter = -2
     private var defaultAudioAuto = true
     private var defaultSubtitleAuto = true
+    private var defaultSubtitleDelay: Double? = null
+    private var defaultSecondarySubtitleDelay: Double? = null
     private var smartAudio = true
     private var smartSubtitle = true
     @Volatile private var restartNextPath: String? = null
@@ -41,6 +43,8 @@ internal class PlaybackSession(
     fun initialized() {
         defaultAudioAuto = MPVLib.getPropertyString("options/aid") == "auto"
         defaultSubtitleAuto = MPVLib.getPropertyString("options/sid") == "auto"
+        defaultSubtitleDelay = MPVLib.getPropertyDouble("sub-delay")
+        defaultSecondarySubtitleDelay = MPVLib.getPropertyDouble("secondary-sub-delay")
         smartAudio = MPVLib.getPropertyString("options/alang") == PlaybackRules.AUDIO_LANGUAGES
         smartSubtitle = MPVLib.getPropertyString("options/slang") == PlaybackRules.SUBTITLE_LANGUAGES
     }
@@ -96,11 +100,21 @@ internal class PlaybackSession(
 
         if (!suppliedSubtitles) {
             saved?.externalTracks?.forEach { (type, file) ->
-                MPVLib.command(arrayOf(if (type == "audio") "audio-add" else "sub-add", file, "auto"))
+                if (readTracks().none { it.type == type && it.externalFile == file })
+                    MPVLib.command(arrayOf(if (type == "audio") "audio-add" else "sub-add", file, "auto"))
             }
         }
         val tracks = readTracks()
-        fun restore(property: String, id: Int?, type: String): Boolean {
+        fun restore(property: String, id: Int?, type: String, externalFile: String? = null): Boolean {
+            if (externalFile != null) {
+                val track = tracks.firstOrNull { it.type == type && it.externalFile == externalFile }
+                if (track != null) {
+                    MPVLib.setPropertyInt(property, track.id)
+                    return true
+                }
+                Log.w("mpv", "Saved external $property file is unavailable: $externalFile")
+                return false
+            }
             if (id == null) return false
             if (id == -1) MPVLib.setPropertyString(property, "no")
             else if (tracks.any { it.id == id && it.type == type }) MPVLib.setPropertyInt(property, id)
@@ -115,11 +129,17 @@ internal class PlaybackSession(
             PlaybackRules.preferredAudio(tracks)?.let { MPVLib.setPropertyInt("aid", it.id) }
         }
         if (!suppliedSubtitles && defaultSubtitleAuto) {
-            if (!restore("sid", saved?.subtitle, "sub") && smartSubtitle &&
+            if (!restore("sid", saved?.subtitle, "sub", saved?.subtitleFile) && smartSubtitle &&
                 tracks.none { it.type == "sub" && it.external }) {
                 PlaybackRules.preferredSubtitle(tracks)?.let { MPVLib.setPropertyInt("sid", it.id) }
             }
-            restore("secondary-sid", saved?.secondarySubtitle, "sub")
+            restore("secondary-sid", saved?.secondarySubtitle, "sub", saved?.secondarySubtitleFile)
+            (saved?.subtitleDelay ?: defaultSubtitleDelay)?.let {
+                MPVLib.setPropertyDouble("sub-delay", it)
+            }
+            (saved?.secondarySubtitleDelay ?: defaultSecondarySubtitleDelay)?.let {
+                MPVLib.setPropertyDouble("secondary-sub-delay", it)
+            }
         }
         if (restart) MPVLib.command(arrayOf("seek", "0", "absolute+exact"))
 
@@ -143,6 +163,8 @@ internal class PlaybackSession(
         val audio = selectedId("aid")
         val subtitle = selectedId("sid")
         val secondary = selectedId("secondary-sid")
+        val delay = MPVLib.getPropertyDouble("sub-delay")
+        val secondaryDelay = MPVLib.getPropertyDouble("secondary-sub-delay")
         synchronized(stateLock) {
             if (!loaded || entry?.path != path) return
             val current = entry ?: return
@@ -150,7 +172,13 @@ internal class PlaybackSession(
                 subtitle = subtitle ?: current.subtitle,
                 secondarySubtitle = secondary ?: current.secondarySubtitle,
                 externalTracks = tracks.filter { it.external && it.externalFile.isNotEmpty() }
-                    .map { it.type to it.externalFile })
+                    .map { it.type to it.externalFile },
+                subtitleFile = tracks.firstOrNull {
+                    it.type == "sub" && it.id == subtitle && it.external }?.externalFile,
+                secondarySubtitleFile = tracks.firstOrNull {
+                    it.type == "sub" && it.id == secondary && it.external }?.externalFile,
+                subtitleDelay = delay ?: current.subtitleDelay,
+                secondarySubtitleDelay = secondaryDelay ?: current.secondarySubtitleDelay)
         }
     }
 
@@ -205,6 +233,11 @@ internal class PlaybackSession(
             refreshTracks()
         }
         save()
+    }
+
+    fun stop() {
+        saveCurrent()
+        loaded = false
     }
 
     fun save() {

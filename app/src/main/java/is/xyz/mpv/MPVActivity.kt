@@ -442,6 +442,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
         if (isFinishing) {
             savePosition()
+            playbackSession.stop()
             // tell mpv to shut down so that any other property changes or such are ignored,
             // preventing useless busywork
             MPVLib.command(arrayOf("stop"))
@@ -665,6 +666,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
         if (binding.controls.visibility != View.VISIBLE) {
             binding.controls.visibility = View.VISIBLE
+            if (!binding.playBtn.requestFocus()) {
+                binding.controls.doOnLayout {
+                    if (it.isShown && !binding.controls.hasFocus())
+                        binding.playBtn.requestFocus()
+                }
+            }
 
             if (this.statsFPS) {
                 updateStats()
@@ -810,12 +817,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (ev.action == KeyEvent.ACTION_DOWN) {
                     showControls()
-                    if (!binding.playBtn.requestFocus()) {
-                        binding.controls.doOnLayout {
-                            if (it.isShown && !binding.controls.hasFocus())
-                                binding.playBtn.requestFocus()
-                        }
-                    }
                 }
                 return true
             }
@@ -1277,6 +1278,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             }
             setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
             setOnDismissListener {
+                picker.stopRepeating()
                 picker.onChanged = null
                 if (!confirmed) {
                     player.subDelay = delay1
@@ -1287,6 +1289,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
                     MPVLib.setPropertyString("secondary-sub-ass-override", secondaryAssOverride)
                 }
                 restore()
+                playbackSession.saveCurrent()
+                if (activityIsForeground && !isFinishing && !isDestroyed)
+                    showControls()
             }
             create()
         }
@@ -1307,6 +1312,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
                 if (picker.assComfort == originalAssComfort) secondaryAssOverride
                 else if (picker.assComfort) "force" else "scale")
         }
+        hideControls()
         dialog.show()
         dialog.window?.apply {
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)

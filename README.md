@@ -28,7 +28,9 @@ and must not be committed.
 
 * Up/Down opens controls with Play focused. Direction keys move between buttons and the seek bar;
   Up at the seek bar stays there. Down from the button row or Back hides controls; Back again exits.
-  Menu/Guide toggles the bottom toolbar instead of opening a menu.
+  Menu/Guide toggles the bottom toolbar instead of opening a menu. Every hidden-to-visible
+  toolbar opening (including Menu/Info and return from subtitle adjustment) focuses Play/Pause;
+  navigating an already visible toolbar does not reset focus.
 * With controls hidden, Left/Right seeks 10 seconds and OK toggles playback. Focused seek-bar
   arrows also seek 10 seconds. Click the subtitle selector to list every subtitle track, including
   Off, and select one directly; primary/secondary subtitle selection remains available.
@@ -43,14 +45,23 @@ and must not be committed.
   function is now a clock button beside external subtitles, directly in the bottom toolbar.
   It adjusts primary and secondary subtitle timing and font size independently. Font size changes
   in ten-percentage-point steps (100%, 110%, 120%), with a minimum of 10%. Delay uses remote-friendly
-  -0.1/+0.1-second buttons and read-only values instead of keyboard input. Timing and font edits
+  -0.1/+0.1-second buttons and read-only values instead of keyboard input. Holding remote OK/Enter
+  on a timing button automatically repeats 0.1-second steps every 100 ms after the long-press
+  threshold, even if the remote sends no repeat events. Release, focus loss or dialog dismissal
+  stops repetition, without an extra step on release.
+  Timing and font edits
   preview immediately while playback continues; already-paused playback stays paused.
   The non-dimming panel sits at the top-right to leave the bottom subtitles visible.
-  OK keeps changes; Cancel or Back restores the original values. Changes affect the current player session.
+  The bottom toolbar stays hidden while this panel is open; closing it restores the toolbar
+  with a fresh eight-second inactivity timer.
+  OK keeps changes; Cancel or Back restores the original values. Subtitle delays are remembered
+  per video; font size changes affect the current player session.
   An optional checkbox also applies soft styling to ASS subtitles on both tracks. It previews live,
   may override authored styles, and is remembered across sessions only on OK; Cancel/Back rolls it back.
   The button is disabled when both subtitles are Off.
-  Subtitle browsing ignores the video-only file filter without changing its saved preference.
+  Local video browsing shows only video files and folders; subtitle browsing shows only supported
+  subtitle files and folders (including SRT, ASS/SSA, VTT, PGS SUP and VobSub IDX/SUB).
+  Both filesystem and document-tree browsers use these filters, independently of old filter preferences.
   It skips the file/URL choice screen and uses the built-in browser, not a system document picker.
   Grant all-files access once so the browser can read subtitle files as well as videos.
   If per-app permission settings are missing, it tries the general all-files settings screen;
@@ -97,7 +108,11 @@ and must not be committed.
   track titles. Full subtitles win over forced-only tracks within the same rank. Existing language
   settings and explicit `mpv.conf` track/language options are retained.
 * Track selections, including subtitles Off and secondary subtitles, are remembered per file.
-  External tracks are reattached when reopening that file. Subtitles supplied in an opening intent
+  External subtitles are restored by filename rather than transient track ID, avoiding selection
+  of an embedded track when subtitle IDs change. Already-loaded external tracks are not duplicated.
+  Both subtitle delays are restored too; another video starts with its own saved or configured delay.
+  Playback history is saved and frozen before native stop so teardown cannot overwrite selections.
+  Subtitles supplied in an opening intent
   take precedence over remembered subtitle selections.
 * A fresh launcher session automatically reopens the last unfinished video. Disable this in
   General settings. Completed videos and audio-only media are not automatically reopened;
@@ -134,7 +149,7 @@ and three chapters. They select software decoding to avoid emulator hardware-cod
 To regenerate the fixture, run `sh app/src/androidTest/generate-fixture.sh` with FFmpeg on `PATH`
 or provide its executable through `FFMPEG`.
 
-The TV changes are validated with 7 JVM tests and 33 integration tests on an Android TV/API 34 image.
+The TV changes are validated with 7 JVM tests and 35 integration tests on an Android TV/API 34 image.
 The minimum SDK is checked in the packaged app. Earlier API-28 test results apply only to previous
 builds, not this Android TV 12+ package.
 The direct-filesystem subtitle-toolbar test runs with all-files access.
@@ -148,7 +163,13 @@ font limits and disabled-state behavior. Inactivity tests measure the real eight
 toolbar timeout, remote-input resets, held-key protection and dialog suspension.
 Permission tests check cancellation, fallback settings and devices without either settings activity;
 none of those paths launch a system document picker.
-Run the public-folder subtitle test with all-files access enabled, and the permission-denial
+Video/subtitle picker tests verify their separate file lists, keeping directories while excluding
+audio, images and unrelated files. The public-folder test selects an external subtitle using the
+real picker, adjusts its delay, closes playback and resumes with a new auto-discovered subtitle that
+changes track numbering; the original external file and its delay must still be restored.
+The held-key test injects a single key-down with no repeat events and checks repetition, release,
+focus loss and dialog dismissal. Toolbar tests also check Play/Pause focus when using Menu/Info.
+Run the public-folder subtitle and picker-filter tests with all-files access enabled, and the permission-denial
 tests with it disabled. Set the state before instrumentation using
 `adb shell appops set --uid is.xyz.mpv MANAGE_EXTERNAL_STORAGE allow` or `default`.
 Android restarts the app when this permission changes, so do not change it during an instrumentation run.

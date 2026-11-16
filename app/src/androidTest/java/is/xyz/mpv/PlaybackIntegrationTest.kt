@@ -454,6 +454,50 @@ class PlaybackIntegrationTest {
         assertEquals(8, MPVLib.getPropertyInt("track-list/count"))
     }
 
+    @Test fun localPickerFiltersVideosAndSubtitlesIndependently() {
+        assumeTrue(Environment.isExternalStorageManager())
+        val folder = File(requireNotNull(context.getExternalFilesDir(null)),
+            "filters-${SystemClock.elapsedRealtime()}")
+        assertTrue(folder.mkdir())
+        val videos = listOf("video.MKV", "movie.mp4", "recording.ts")
+        val subtitles = listOf("captions.SRT", "styled.ass", "dual.ssa", "web.vtt",
+            "bitmap.sup", "bitmap.idx", "bitmap.sub")
+        val others = listOf("song.mp3", "cover.jpg", "notes.txt")
+        (videos + subtitles + others).forEach { File(folder, it).writeText("fixture") }
+        val child = File(folder, "subdirectory").apply { assertTrue(mkdir()) }
+        try {
+            for (subtitleMode in listOf(false, true)) {
+                PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .putBoolean("MainActivity_filter_state", false).commit()
+                val intent = Intent(context, FilePickerActivity::class.java)
+                    .putExtra("skip", FilePickerActivity.FILE_PICKER)
+                    .putExtra("default_path", folder.path)
+                    .putExtra("subtitle_picker", subtitleMode)
+                ActivityScenario.launch<FilePickerActivity>(intent).use { picker ->
+                    val wanted = (if (subtitleMode) subtitles else videos) + child.name
+                    val unwanted = (if (subtitleMode) videos else subtitles) + others
+                    await(description = { "filtered ${if (subtitleMode) "subtitle" else "video"} list" }) {
+                        var correct = false
+                        picker.onActivity {
+                            val recycler = it.findViewById<androidx.recyclerview.widget.RecyclerView>(
+                                android.R.id.list)
+                            val fragment = it.supportFragmentManager.findFragmentById(
+                                R.id.fragment_container_view) as? `is`.xyz.filepicker.FilePickerFragment
+                            val filter = fragment?.filterPredicate
+                            correct = recycler?.adapter?.itemCount == wanted.size + 1 &&
+                                filter != null && wanted.all { name -> filter.accept(File(folder, name)) } &&
+                                unwanted.none { name -> filter.accept(File(folder, name)) }
+                        }
+                        correct
+                    }
+                }
+            }
+        } finally {
+            folder.listFiles()?.forEach { assertTrue(it.delete()) }
+            assertTrue(folder.delete())
+        }
+    }
+
     @Test fun remoteNavigatesChaptersThenAlphabeticalFilesStartingAtZero() {
         open()
         await { MPVLib.getPropertyInt("chapter-list/count") == 3 }
@@ -584,6 +628,50 @@ class PlaybackIntegrationTest {
                 .getBoolean("MainActivity_filter_state", false))
             await { PlaybackHistory(context).read(videoPath)?.externalTracks
                 ?.any { it.second == subtitle.path } == true }
+            val automationIds = instrumentation.uiAutomation
+            automationIds.serviceInfo = automationIds.serviceInfo.apply {
+                flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            }
+            focusToolbarButton(R.id.subDelayBtn)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await { automationIds.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(
+                "${context.packageName}:id/btnPlus")?.isNotEmpty() == true }
+            repeat(3) {
+                assertTrue(automationIds.rootInActiveWindow.findAccessibilityNodeInfosByViewId(
+                    "${context.packageName}:id/btnPlus").single()
+                    .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            val ok = automationIds.rootInActiveWindow.findAccessibilityNodeInfosByText(
+                context.getString(R.string.dialog_ok)).first()
+            assertTrue(ok.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            await { PlaybackHistory(context).read(videoPath)?.let {
+                it.subtitleFile == subtitle.path && kotlin.math.abs((it.subtitleDelay ?: -1.0) - 0.3) < 0.0001
+            } == true }
+            close()
+            val saved = PlaybackHistory(context).read(videoPath)!!
+            assertEquals(subtitle.path, saved.subtitleFile)
+            assertEquals(0.3, saved.subtitleDelay!!, 0.0001)
+            // A new auto-discovered track shifts the manually loaded subtitle's numeric ID.
+            File(folder, "video.en.srt").writeText(subtitle.readText())
+            val resume = requireNotNull(PlaybackHistory(context).resumeIntent(context))
+            assertEquals(videoPath, resume.getStringExtra("filepath"))
+            scenario = ActivityScenario.launch(resume)
+            await(description = { "external subtitle and timing restored after cold resume" }) {
+                val count = MPVLib.getPropertyInt("track-list/count") ?: 0
+                val selected = MPVLib.getPropertyInt("sid")
+                (0 until count).any {
+                    MPVLib.getPropertyInt("track-list/$it/id") == selected &&
+                        MPVLib.getPropertyString("track-list/$it/type") == "sub" &&
+                        MPVLib.getPropertyString("track-list/$it/external-filename") == subtitle.path
+                } && kotlin.math.abs((MPVLib.getPropertyDouble("sub-delay") ?: -1.0) - 0.3) < 0.0001
+            }
+            MPVLib.setPropertyBoolean("pause", true)
+            assertTrue((MPVLib.getPropertyDouble("time-pos") ?: 0.0) >= 14.0)
+            assertNotEquals("Test must exercise changed subtitle IDs", saved.subtitle,
+                MPVLib.getPropertyInt("sid"))
+            MPVLib.command(arrayOf("loadfile", File(directory, "c.mkv").path))
+            await { MPVLib.getPropertyString("path") == File(directory, "c.mkv").path &&
+                MPVLib.getPropertyDouble("sub-delay") == 0.0 }
         } finally {
             instrumentation.runOnMainSync { picker?.finish() }
             instrumentation.waitForIdleSync()
@@ -890,6 +978,9 @@ class PlaybackIntegrationTest {
             focusToolbarButton(R.id.subDelayBtn)
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             await(description = { "subtitle-delay dialog ready" }) { nodes("btnPlus").isNotEmpty() }
+            scenario!!.onActivity {
+                assertEquals(View.GONE, it.findViewById<View>(R.id.controls).visibility)
+            }
         }
         openDelay()
         assertEquals(context.getString(R.string.sub_delay_seconds, 0.25),
@@ -962,11 +1053,11 @@ class PlaybackIntegrationTest {
         }
         SystemClock.sleep(9000)
         scenario!!.onActivity {
-            assertTrue(it.findViewById<View>(R.id.controls).isShown)
-            assertEquals(1f, it.findViewById<View>(R.id.controls).alpha, 0.001f)
+            assertEquals(View.GONE, it.findViewById<View>(R.id.controls).visibility)
         }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await { MPVLib.getPropertyString("keep-open") == originalKeepOpen }
+        scenario!!.onActivity { assertTrue(it.findViewById<View>(R.id.controls).isShown) }
         assertEquals(false, MPVLib.getPropertyBoolean("pause"))
         MPVLib.setPropertyBoolean("pause", true)
         assertToolbarHidesAfterEightSeconds(SystemClock.elapsedRealtime())
@@ -1055,12 +1146,92 @@ class PlaybackIntegrationTest {
             shown
         }
         assertEquals(true, MPVLib.getPropertyBoolean("pause"))
+        scenario!!.onActivity { assertTrue(it.findViewById<View>(R.id.playBtn).hasFocus()) }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_GUIDE)
         await {
             var shown = true
             scenario!!.onActivity { shown = it.findViewById<View>(R.id.controls).isShown }
             !shown
         }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_INFO)
+        await {
+            var playFocused = false
+            scenario!!.onActivity { playFocused = it.findViewById<View>(R.id.playBtn).hasFocus() }
+            playFocused
+        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+        scenario!!.onActivity { assertTrue(it.findViewById<View>(R.id.prevBtn).hasFocus()) }
+    }
+
+    @Test fun heldRemoteConfirmRepeatsDelayStepsAndStopsOnReleaseOrDismissal() {
+        open()
+        MPVLib.setPropertyInt("secondary-sid", 2)
+        focusToolbarButton(R.id.subDelayBtn)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        val automation = instrumentation.uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
+        fun focus(id: String) {
+            await {
+                automation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(
+                    "${context.packageName}:id/$id")?.singleOrNull()?.performAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) == true
+            }
+        }
+        fun hold(keyCode: Int, expectedProperty: String, sign: Double) {
+            val before = MPVLib.getPropertyDouble(expectedProperty)!!
+            val downTime = SystemClock.uptimeMillis()
+            instrumentation.sendKeySync(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0))
+            try {
+                SystemClock.sleep(150)
+                assertEquals(before + sign * 0.1, MPVLib.getPropertyDouble(expectedProperty)!!, 0.0001)
+                // Hold without repeat events: even remotes that send only one key-down must repeat.
+                await { (MPVLib.getPropertyDouble(expectedProperty)!! - before) * sign >= 0.5 }
+            } finally {
+                instrumentation.sendKeySync(KeyEvent(downTime, SystemClock.uptimeMillis(),
+                    KeyEvent.ACTION_UP, keyCode, 0))
+            }
+            val released = MPVLib.getPropertyDouble(expectedProperty)!!
+            SystemClock.sleep(400)
+            assertEquals(released, MPVLib.getPropertyDouble(expectedProperty)!!, 0.0001)
+            assertEquals("Repeat must retain 0.1-second steps", 0.0,
+                kotlin.math.abs(released * 10 - kotlin.math.round(released * 10)), 0.0001)
+        }
+        focus("btnPlus")
+        hold(KeyEvent.KEYCODE_DPAD_CENTER, "sub-delay", 1.0)
+        focus("btnMinus2")
+        hold(KeyEvent.KEYCODE_ENTER, "secondary-sub-delay", -1.0)
+        focus("btnPlus")
+        val heldAtFocusLoss = SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(heldAtFocusLoss, heldAtFocusLoss, KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        try {
+            focus("fontPlus")
+            val afterFocusLoss = MPVLib.getPropertyDouble("sub-delay")!!
+            SystemClock.sleep(600)
+            assertEquals(afterFocusLoss, MPVLib.getPropertyDouble("sub-delay")!!, 0.0001)
+        } finally {
+            instrumentation.sendKeySync(KeyEvent(heldAtFocusLoss, SystemClock.uptimeMillis(),
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        }
+        focus("btnPlus")
+        val heldAtDismiss = SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(heldAtDismiss, heldAtDismiss, KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        try {
+            val cancel = automation.rootInActiveWindow.findAccessibilityNodeInfosByText(
+                context.getString(R.string.dialog_cancel)).first()
+            assertTrue(cancel.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        } finally {
+            instrumentation.sendKeySync(KeyEvent(heldAtDismiss, SystemClock.uptimeMillis(),
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        }
+        await { MPVLib.getPropertyDouble("sub-delay") == 0.0 &&
+            MPVLib.getPropertyDouble("secondary-sub-delay") == 0.0 }
+        SystemClock.sleep(600)
+        assertEquals(0.0, MPVLib.getPropertyDouble("sub-delay")!!, 0.0)
+        assertEquals(0.0, MPVLib.getPropertyDouble("secondary-sub-delay")!!, 0.0)
     }
 
     @Test fun tvOnlyManifestHomeFocusAndSettings() {

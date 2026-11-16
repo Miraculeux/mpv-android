@@ -120,25 +120,15 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
         lastSeenInsets?.let { recycler.onApplyWindowInsets(lastSeenInsets) }
     }
 
-    private fun getFilterState(): Boolean {
-        with (PreferenceManager.getDefaultSharedPreferences(this)) {
-            // naming is a legacy leftover
-            return !intent.getBooleanExtra("subtitle_picker", false) &&
-                getBoolean("MainActivity_filter_state", false)
-        }
-    }
-
-    private fun saveFilterState(enabled: Boolean) {
-        with (PreferenceManager.getDefaultSharedPreferences(this).edit()) {
-            this.putBoolean("MainActivity_filter_state", enabled)
-            apply()
-        }
+    private fun acceptsFile(name: String): Boolean {
+        val extensions = if (intent.getBooleanExtra("subtitle_picker", false))
+            SUBTITLE_EXTENSIONS else MediaDirectory.VIDEO_EXTENSIONS
+        return name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in extensions
     }
 
     private fun inflateOptionsMenu(menu: Menu) {
         menuInflater.inflate(R.menu.menu_filepicker, menu)
-        if (intent.getBooleanExtra("subtitle_picker", false))
-            menu.findItem(R.id.action_file_filter).isVisible = false
+        menu.findItem(R.id.action_file_filter).isVisible = false
         // document picker does not have a concept of storages
         if (fragment == null)
             menu.findItem(R.id.action_external_storage).isVisible = false
@@ -180,23 +170,6 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
                 }
                 return true
             }
-            R.id.action_file_filter -> {
-                var old = false
-                fragment?.apply {
-                    old = filterPredicate != null
-                    filterPredicate = if (!old) MEDIA_FILE_FILTER else null
-                }
-                fragment2?.apply {
-                    old = filterPredicate != null
-                    filterPredicate = if (!old) MEDIA_DOC_FILTER else null
-                }
-                with (Toast.makeText(this, "", Toast.LENGTH_SHORT)) {
-                    setText(if (!old) R.string.notice_show_media_files else R.string.notice_show_all_files)
-                    show()
-                }
-                saveFilterState(!old)
-                return true
-            }
             else -> return false
         }
     }
@@ -222,7 +195,7 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
         Log.v(TAG, "FilePickerActivity: showing file picker")
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this)
 
-        fragment!!.filterPredicate = if (getFilterState()) MEDIA_FILE_FILTER else null
+        fragment!!.filterPredicate = FileFilter { it.isDirectory || acceptsFile(it.name) }
 
         var defaultPathStr = intent.getStringExtra("default_path")
         if (defaultPathStr.isNullOrEmpty()) {
@@ -301,7 +274,7 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
             }
         }
 
-        fragment2!!.filterPredicate = if (getFilterState()) MEDIA_DOC_FILTER else null
+        fragment2!!.filterPredicate = Predicate { it.isDirectory || acceptsFile(it.displayName) }
 
         with (supportFragmentManager.beginTransaction()) {
             setReorderingAllowed(true)
@@ -436,18 +409,8 @@ class FilePickerActivity : AppCompatActivity(), AbstractFilePickerFragment.OnFil
     companion object {
         private const val TAG = "mpv"
 
-        private val MEDIA_FILE_FILTER = FileFilter { file ->
-            file.isDirectory || Utils.MEDIA_EXTENSIONS.contains(file.extension.lowercase())
-        }
-
-        private val MEDIA_DOC_FILTER = Predicate<DocumentPickerFragment.Document> { doc ->
-            if (doc.isDirectory) {
-                true
-            } else {
-                val ext = doc.displayName.substringAfterLast('.', "")
-                Utils.MEDIA_EXTENSIONS.contains(ext.lowercase())
-            }
-        }
+        private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx",
+            "sup", "smi", "sami", "ttml", "dfxp", "lrc", "sbv", "mpl", "pjs", "rt", "utf", "utf8")
 
         // values for "skip" in intent
         const val URL_DIALOG = 0
