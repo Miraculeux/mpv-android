@@ -99,7 +99,10 @@ and must not be committed.
   media files are closed, the directory scan is cancelled, the media session/audio focus are released,
   and the foreground service and pending UI/service callbacks are stopped. File-browser directory
   watches stop whenever the browser is not visible and restart on return without accumulating.
-  Home/background playback is separate and still follows the saved background-play preference.
+  When Home makes the player invisible and background playback is not active, mpv closes
+  the media and cancels its directory scan. Returning reopens the same playlist entry,
+  restores the position for seekable media, and leaves playback paused. Allowed background
+  playback continues normally.
   A cached Android app process or persisted storage permission is not an open media file.
   These cleanup checks do not prove USB hard-drive standby: USB power, TV media scanning and the
   enclosure's sleep policy must be checked on the actual TV; the app does not unmount or power off disks.

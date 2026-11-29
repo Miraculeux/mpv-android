@@ -71,6 +71,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
     private lateinit var binding: PlayerBinding
     private lateinit var playbackSession: PlaybackSession
     private var playerInitialized = false
+    private data class StoppedMedia(val index: Int, val position: Double?)
+    private var stoppedMedia: StoppedMedia? = null
+    private var restoringMedia = false
+    private var pendingPickerResult: (() -> Unit)? = null
 
     // convenience alias
     private val player get() = binding.player
@@ -380,10 +384,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
             }
             moveTaskToBack(true)
         } else {
+            val wasStopped = stoppedMedia != null && !restoringMedia
+            if (wasStopped) playbackSession.resumeMedia()
+            stoppedMedia = null
+            restoringMedia = false
+            pendingPickerResult = null
             onloadCommands.clear()
             if (intent.action == Intent.ACTION_VIEW) parseIntentExtras(intent.extras)
             playbackSession.hasExplicitSubtitles(intent.hasExtra("subs"))
             MPVLib.command(arrayOf("loadfile", filepath))
+            if (wasStopped) MPVLib.setPropertyString("idle", "once")
         }
     }
 
@@ -464,6 +474,32 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
                 didResumeBackgroundPlayback = false
                 player.paused = true
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!playerInitialized || isFinishing || didResumeBackgroundPlayback) return
+        val index = MPVLib.getPropertyInt("playlist-pos")?.takeIf { it >= 0 } ?: return
+        val position = if (MPVLib.getPropertyBoolean("seekable") == true)
+            player.timePos else null
+        if (!restoringMedia || stoppedMedia?.index != index)
+            stoppedMedia = StoppedMedia(index, position)
+        restoringMedia = false
+        playbackSession.suspendMedia()
+        // Normally mpv exits after the last file. Keep the core, not the media, alive.
+        MPVLib.setPropertyString("idle", "yes")
+        MPVLib.command(arrayOf("stop", "keep-playlist"))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        stoppedMedia?.let {
+            restoringMedia = true
+            playbackSession.resumeMedia()
+            player.paused = true
+            MPVLib.command(arrayOf("playlist-play-index", it.index.toString()))
+            MPVLib.setPropertyString("idle", "once")
         }
     }
 
@@ -1366,7 +1402,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        activityResultCallbacks.remove(requestCode)?.invoke(resultCode, data)
+        val callback = activityResultCallbacks.remove(requestCode) ?: return
+        if (stoppedMedia == null) callback(resultCode, data)
+        else pendingPickerResult = { callback(resultCode, data) }
     }
 
     private fun refreshUi() {
@@ -1703,7 +1741,21 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver {
 
             playbackHasStarted = true
         }
-        if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) playbackSession.onFileLoaded()
+        if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) {
+            playbackSession.onFileLoaded()
+            runOnUiThread {
+                if (restoringMedia && !isFinishing && !isDestroyed) {
+                    val sameEntry = stoppedMedia?.index == MPVLib.getPropertyInt("playlist-pos")
+                    stoppedMedia?.position?.takeIf { sameEntry }?.let {
+                        MPVLib.command(arrayOf("seek", it.toString(), "absolute+exact"))
+                    }
+                    restoringMedia = false
+                    stoppedMedia = null
+                    pendingPickerResult?.invoke()
+                    pendingPickerResult = null
+                }
+            }
+        }
 
         if (!activityIsForeground) return
         eventUiHandler.post { eventUi(eventId) }

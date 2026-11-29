@@ -1300,8 +1300,15 @@ class PlaybackIntegrationTest {
     @Test fun coldResumeRestoresPositionButReturningFromHomeStaysPaused() {
         open()
         seek(15.0)
+        MPVLib.command(arrayOf("loadfile", File(directory, "c.mkv").path, "append"))
+        scenario!!.moveToState(Lifecycle.State.STARTED)
+        assertTrue(openMediaFiles().isNotEmpty())
         scenario!!.moveToState(Lifecycle.State.CREATED)
+        await(description = { "closed media files: ${openMediaFiles()}" }) { openMediaFiles().isEmpty() }
         scenario!!.moveToState(Lifecycle.State.RESUMED)
+        await { MPVLib.getPropertyString("path") == File(directory, "B.mkv").path &&
+            (MPVLib.getPropertyDouble("time-pos") ?: 0.0) in 14.5..15.5 }
+        assertEquals(2, MPVLib.getPropertyInt("playlist-count"))
         assertEquals(true, MPVLib.getPropertyBoolean("pause"))
         close()
         val resume = PlaybackHistory(context).resumeEntry()
